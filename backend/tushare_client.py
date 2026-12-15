@@ -22,6 +22,11 @@ def token() -> str | None:
     return value or None
 
 
+def is_exchange_fund(code: str) -> bool:
+    """场内 ETF/LOF（fund_daily）；其余场外开放式走 fund_nav。"""
+    return code.startswith(("15", "51", "56", "58"))
+
+
 def ts_code(symbol: Symbol) -> str:
     code = symbol.code
     if symbol.market == "A":
@@ -30,6 +35,12 @@ def ts_code(symbol: Symbol) -> str:
         return f"{code}.SZ"
     if symbol.market == "HK":
         return f"{code.zfill(5)}.HK"
+    if symbol.market == "F":
+        if is_exchange_fund(code):
+            if code.startswith(("51", "56", "58")):
+                return f"{code}.SH"
+            return f"{code}.SZ"
+        return f"{code}.OF"
     return code
 
 
@@ -148,6 +159,42 @@ def load_symbol(symbol: Symbol, start: str, end: str) -> BarSeries | None:
         except RuntimeError:
             factor_map = {}
         vol_scale = 1.0
+    elif symbol.market == "F":
+        if is_exchange_fund(symbol.code):
+            daily = fetch_rows(
+                "fund_daily",
+                {"ts_code": code, "start_date": start_s, "end_date": end_s},
+                "trade_date,open,high,low,close,vol,amount",
+            )
+            factor_map = {}
+            vol_scale = 100.0  # 手 → 份
+        else:
+            nav_rows = fetch_rows(
+                "fund_nav",
+                {"ts_code": code, "start_date": start_s, "end_date": end_s},
+                "nav_date,unit_nav,accum_nav",
+            )
+            daily = []
+            for row in nav_rows:
+                nav = _num(row.get("unit_nav")) or _num(row.get("accum_nav"))
+                if nav is None or nav <= 0:
+                    continue
+                trade = row.get("nav_date")
+                if not trade:
+                    continue
+                daily.append(
+                    {
+                        "trade_date": trade,
+                        "open": nav,
+                        "high": nav,
+                        "low": nav,
+                        "close": nav,
+                        "vol": 0,
+                        "amount": 0,
+                    }
+                )
+            factor_map = {}
+            vol_scale = 1.0
     else:
         daily = fetch_rows(
             "us_daily",
@@ -229,7 +276,7 @@ def load_universe(start: str, end: str, *, cache_only: bool = False) -> tuple[di
             out[symbol.code] = series
             bucket[symbol.code] = _series_to_cache(series)
             dirty = True
-            time.sleep(0.35 if symbol.market == "A" else 1.0)
+            time.sleep(0.35 if symbol.market in ("A", "F") else 1.0)
         except Exception as exc:  # noqa: BLE001 — 单票失败不拖垮整池
             errors.append(f"{symbol.code}: {exc}")
             time.sleep(0.5)

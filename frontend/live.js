@@ -45,6 +45,13 @@ function applyLive(snap) {
   REPORTS = snap.reports || {};
   applyReport(REPORTS[mkt] || snap.report);
   SIMS = snap.sims;
+  PORTFOLIO = snap.portfolio || {
+    summary: { cash: 0, market_value: 0, cost: 0, unrealized: 0, realized: 0, equity: 0, pnl: 0, position_n: 0, fill_n: 0 },
+    positions: [],
+    fills: [],
+    curve: { dates: [], equity: [], market_value: [], cash: [] },
+    as_of: null
+  };
   SIM_POS_ALL = {};
   SIM_ORD_ALL = {};
   SIM_LOGS_ALL = {};

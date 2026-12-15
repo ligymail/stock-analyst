@@ -455,7 +455,7 @@ svg text.axb{font-family:var(--sans);font-size:10px;fill:#a6a29a}
     <header class="topbar">
       <div class="search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
-        <input id="qsearch" placeholder="搜索代码或名称，如 600519 / 贵州茅台" autocomplete="off" />
+        <input id="qsearch" placeholder="搜索代码或名称，如 600519 / 510300 / 贵州茅台" autocomplete="off" />
         <div id="qdrop" style="display:none;position:absolute;z-index:20;top:36px;left:0;right:0;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(40,30,20,.08);max-height:280px;overflow:auto"></div>
         <kbd>⌘K</kbd>
       </div>
@@ -502,11 +502,12 @@ var ICON = {
   trash:'<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
   copy:'<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   check:'<path d="m20 6-11 11-5-5"/>',
-  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'
+  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  bag:'<path d="M6 7h12l1 13H5L6 7z"/><path d="M9 7V5a3 3 0 0 1 6 0v2"/>'
 };
 function ico(n,sz){return '<svg viewBox="0 0 24 24" width="'+(sz||16)+'" height="'+(sz||16)+'" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'+ICON[n]+'</svg>'}
 
-/* ============ market dimension (A / HK / US) ============ */
+/* ============ market dimension (A / HK / US / F) ============ */
 var MKT={
  A:{id:'A',label:'A 股',full:'沪深京 A 股',cur:'CNY',curSym:'¥',cal:'SSE / SZSE 日历',upd:'交易日 17:00',tz:'Asia/Shanghai',
     sfx:{SH:'.SH',SZ:'.SZ',BJ:'.BJ'},settle:'T+1 交收',limit:'涨跌幅 ±10%（科创/创业 ±20%）',lot:'整手 100 股',
@@ -519,7 +520,11 @@ var MKT={
  US:{id:'US',label:'美股',full:'NASDAQ / NYSE',cur:'USD',curSym:'$',cal:'us_tradecal 美股日历',upd:'次日 05:00（北京）',tz:'America/New_York',
     sfx:{NASDAQ:'.NASDAQ',NYSE:'.NYSE'},settle:'T+1 交收',limit:'无涨跌幅限制',lot:'1 股起（碎股单独申报）',
     hours:'09:30–16:00（盘前 04:00 / 盘后 20:00）',fx:'美元计价，可选折算人民币（汇率单列）',fee:'佣金 + 监管费，无印花税',
-    poolN:'10,000+',poolU:'只',poolFull:'美股主板 10,000+ 只',scopeAll:'美股主板',idx:'标普500',base:'标普500',n3:'2026-12-11 05:00 同步',tznote:'交易所本地时间（纽约）'}
+    poolN:'10,000+',poolU:'只',poolFull:'美股主板 10,000+ 只',scopeAll:'美股主板',idx:'标普500',base:'标普500',n3:'2026-12-11 05:00 同步',tznote:'交易所本地时间（纽约）'},
+ F:{id:'F',label:'基金',full:'公募基金 / 场内 ETF',cur:'CNY',curSym:'¥',cal:'SSE / SZSE 日历（同 A 股）',upd:'交易日 17:00',tz:'Asia/Shanghai',
+    sfx:{SH:'.SH',SZ:'.SZ',OF:'.OF'},settle:'场内 T+1 · 场外按确认日',limit:'场内 ETF 无涨跌停 · 场外按净值',lot:'场内整手 100 份 · 场外按份申购',
+    hours:'场内 09:30–11:30 / 13:00–15:00 · 场外净值日终更新',fx:'人民币计价，无汇率折算',fee:'场内佣金（无印花税）· 场外申赎费另计',
+    poolN:'样本',poolU:'只',poolFull:'公募基金研究样本',scopeAll:'公募基金样本',idx:'沪深300',base:'沪深300',n3:'2026-12-11 17:02 同步',tznote:'交易所本地时间（北京时间）'}
 };
 var mkt='A';
 function M(){return MKT[mkt];}
@@ -532,6 +537,12 @@ function rowSuffix(w){
   var market=(w&&w.m)||mkt;
   if(market==='HK')return w.c+'.HK';
   if(market==='US')return w.c+(String(w.c).indexOf('.')>0?'.NYSE':'.NASDAQ');
+  if(market==='F'){
+    var fc=String(w.c);
+    if(fc.indexOf('51')===0||fc.indexOf('56')===0||fc.indexOf('58')===0) return fc+'.SH';
+    if(fc.indexOf('15')===0) return fc+'.SZ';
+    return fc+'.OF';
+  }
   return w.c+(String(w.c).charAt(0)==='6'?'.SH':(String(w.c).charAt(0)==='8'||String(w.c).charAt(0)==='4'?'.BJ':'.SZ'));
 }
 function mktSuffix(code, market){
@@ -553,7 +564,7 @@ function visibleScreenRows(){
 }
 function marketChip(market){
   var mk=MKT[market]||MKT.A;
-  var cls=market==='A'?'p':(market==='HK'?'b':'t');
+  var cls=market==='A'?'p':(market==='HK'?'b':(market==='F'?'p':'t'));
   return '<span class="chip '+cls+'">'+mk.label+'</span>';
 }
 function shortReason(text){
@@ -571,6 +582,7 @@ var PAGES=[
  {id:'home',name:'首页',icon:'home',g:'每日'},
  {id:'quote',name:'行情分析',icon:'chart',g:'看盘与研究'},
  {id:'watch',name:'自选股',icon:'star',g:'看盘与研究'},
+ {id:'portfolio',name:'我的投资',icon:'bag',g:'资产'},
  {id:'backtest',name:'策略回测',icon:'backtest',g:'量化'},
  {id:'sim',name:'模拟盘',icon:'clock',g:'量化'},
  {id:'screen',name:'指标筛选',icon:'filter',g:'发现与提醒'},
@@ -626,7 +638,9 @@ var HOME_ROWS=[
  {c:'00700',n:'腾讯控股',m:'HK',ind:'互联网',p:'402.60',ch:1.86,hits:[['MA5 上穿 MA10','p'],['RSI(6) 33.1 < 35','p']],r:'均线由空转多且短线未超买；该市场舆情尚未接入，结论仅基于行情与指标。',ev:'MA5/MA10 金叉 · RSI(6)=33.1 · 舆情 —'},
  {c:'01810',n:'小米集团-W',m:'HK',ind:'消费电子',p:'25.90',ch:2.95,hits:[['放量 3.1× 突破 20 日高','p'],['MACD 金叉','p']],r:'放量突破平台，量价配合；港股无涨跌幅限制，需注意波动放大。',ev:'量比 3.1 · DIF 上穿 DEA · 舆情 —'},
  {c:'AAPL',n:'Apple Inc.',m:'US',ind:'消费电子',p:'232.80',ch:1.24,hits:[['MA10 上穿 MA20','p'],['量比 1.6×','b']],r:'中期均线修复，成交温和放大；美股无涨跌幅限制，注意隔夜跳空。',ev:'MA10/MA20 金叉 · 量比 1.6 · 舆情 —'},
- {c:'NVDA',n:'NVIDIA Corp.',m:'US',ind:'半导体',p:'178.45',ch:3.12,hits:[['放量 2.8× 突破 60 日高','p'],['MACD 金叉','p']],r:'放量突破半年新高，动能强劲；波动大，需设置止损。',ev:'量比 2.8 · DIF 上穿 DEA · 舆情 —'}
+ {c:'NVDA',n:'NVIDIA Corp.',m:'US',ind:'半导体',p:'178.45',ch:3.12,hits:[['放量 2.8× 突破 60 日高','p'],['MACD 金叉','p']],r:'放量突破半年新高，动能强劲；波动大，需设置止损。',ev:'量比 2.8 · DIF 上穿 DEA · 舆情 —'},
+ {c:'510300',n:'沪深300ETF',m:'F',ind:'宽基ETF',p:'4.52',ch:0.66,hits:[['MA5 上穿 MA10','p'],['RSI(6) 28.2 < 30','p']],r:'短线超卖后金叉，跟踪宽基指数；场内 ETF 可当日成交，注意折溢价。',ev:'MA5/MA10 金叉 · RSI(6)=28.2 · 舆情 —'},
+ {c:'110022',n:'易方达消费',m:'F',ind:'股票型',p:'3.85',ch:0.41,hits:[['MA10 上穿 MA20','p'],['净值回升','b']],r:'场外开放式按单位净值展示；无盘口量价，结论仅基于净值序列与均线。',ev:'MA10/MA20 金叉 · 净值序列 · 舆情 —'}
 ];
 var WATCH=[
  {c:'600519',n:'贵州茅台',m:'A',ch:0.83,es:72,note:'主线',g:'策略 A',p:'1,432.50',cur:'CNY'},
@@ -643,7 +657,10 @@ var WATCH=[
  {c:'AAPL',n:'Apple Inc.',m:'US',ch:1.24,es:70,note:'',g:'美股核心',p:'232.80',cur:'USD'},
  {c:'NVDA',n:'NVIDIA Corp.',m:'US',ch:3.12,es:78,note:'强势',g:'美股核心',p:'178.45',cur:'USD'},
  {c:'TSLA',n:'Tesla Inc.',m:'US',ch:-2.08,es:41,note:'观察',g:'美股观察',p:'412.60',cur:'USD'},
- {c:'BRK.B',n:'Berkshire Hathaway',m:'US',ch:0.32,es:55,note:'',g:'美股观察',p:'498.10',cur:'USD'}
+ {c:'BRK.B',n:'Berkshire Hathaway',m:'US',ch:0.32,es:55,note:'',g:'美股观察',p:'498.10',cur:'USD'},
+ {c:'510300',n:'沪深300ETF',m:'F',ch:0.66,es:null,note:'主线',g:'基金观察',p:'4.52',cur:'CNY'},
+ {c:'159915',n:'创业板ETF',m:'F',ch:1.24,es:null,note:'突破',g:'基金观察',p:'2.18',cur:'CNY'},
+ {c:'110022',n:'易方达消费',m:'F',ch:0.41,es:null,note:'',g:'基金观察',p:'3.85',cur:'CNY'}
 ];
 
 var NEWS=[
@@ -804,7 +821,7 @@ function viewQuote(){
   var sm=stockMarket(s);
   var MK=MKT[sm]||M();
   var left='<div class="card"><div class="chead"><span class="t">选股器</span>'+
-    '<div class="r"><span class="mini">A / 港 / 美 · 统一列表</span></div></div>'+
+    '<div class="r"><span class="mini">A / 港 / 美 / 基金 · 统一列表</span></div></div>'+
     '<div class="tabsrow"><button class="'+(quoteTab==='自选'?'on':'')+'" data-qt="自选">自选</button>'+
     '<button class="'+(quoteTab==='筛选结果'?'on':'')+'" data-qt="筛选结果">筛选结果</button></div>'+
     '<div style="border-bottom:1px solid var(--line)"></div>'+
@@ -867,14 +884,14 @@ function viewQuote(){
     '<div style="margin-top:9px;display:flex;flex-wrap:wrap;gap:8px;align-items:center"><button class="btn pri" style="flex:none" data-analyze="'+s.c+'">'+ico('play',12)+'生成分析</button>'+
     '<span class="mini" style="flex:1;min-width:130px">数据日期 '+((window.HEALTH&&HEALTH[sm]&&HEALTH[sm].date)||'2026-12-11')+' · '+(window.LIVE_ON?'本地研究样本':'Tushare')+'</span></div></div></div>'+
     '<div class="discl">分析仅供研究辅助，不构成投资建议。</div>';
-  return '<div class="phead"><div><div class="h">行情分析</div></div><div class="s">A / 港 / 美统一列表 · 行情、技术指标、舆情与 AI 分析</div>'+
+  return '<div class="phead"><div><div class="h">行情分析</div></div><div class="s">A / 港 / 美 / 基金统一列表 · 行情、技术指标、舆情与 AI 分析</div>'+
     '<div class="acts"><span class="chip ghost">'+ico('doc',12)+''+asOf().text+'</span></div></div>'+
     '<div class="quote">'+left+'<div>'+center+'</div><div>'+right+'</div></div>';
 }
 
 /* ================= page: 自选股 ================= */
 var watchGroup='全部', watchSel=0, watchMarketFilter='ALL';
-var WATCH_GROUPS=['策略 A','策略 B','观察池','长期看好','港股主线','美股核心'];
+var WATCH_GROUPS=['策略 A','策略 B','观察池','长期看好','港股主线','美股核心','基金观察'];
 var watchComposer=null; // null | 'group' | 'add'
 var watchPick=null; // null | {code, name, group, err}
 function allWatchGroups(){
@@ -943,7 +960,7 @@ function viewWatch(){
   if(watchComposer==='group'){
     composer='<div class="composer"><input id="watchGroupInput" maxlength="20" placeholder="输入分组名称，如 长期看好" value="长期看好"/>'+
       '<div class="acts"><button class="btn pri sm" data-watch-group-save="1">创建</button><button class="btn sm" data-watch-composer-cancel="1">取消</button></div>'+
-      '<div class="hint">创建后可把 A 股、港股、美股加进同一分组。</div></div>';
+      '<div class="hint">创建后可把 A 股、港股、美股、基金加进同一分组。</div></div>';
   }else if(watchComposer==='add'){
     composer='<div class="composer"><input id="watchAddInput" maxlength="40" placeholder="输入代码或名称，如 01810 / SPCX / 小米"/>'+
       '<div class="acts"><button class="btn pri sm" data-watch-add-save="1">加入 '+(watchGroup==='全部'?'观察池':String(watchGroup).replace(/&/g,'&amp;').replace(/</g,'&lt;'))+'</button><button class="btn sm" data-watch-composer-cancel="1">取消</button></div>'+
@@ -958,7 +975,7 @@ function viewWatch(){
     }).join('')+
     '<div class="chead" style="margin-top:6px"><span class="t" style="font-size:12px">交易市场</span></div>'+
     '<div style="padding:0 12px 10px;display:flex;flex-wrap:wrap;gap:6px">'+
-    [{id:'ALL',label:'全部'},{id:'A',label:'A 股'},{id:'HK',label:'港股'},{id:'US',label:'美股'}].map(function(opt){
+    [{id:'ALL',label:'全部'},{id:'A',label:'A 股'},{id:'HK',label:'港股'},{id:'US',label:'美股'},{id:'F',label:'基金'}].map(function(opt){
       return '<button class="btn sm'+(watchMarketFilter===opt.id?' pri':'')+'" data-watch-mkt="'+opt.id+'">'+opt.label+'</button>';
     }).join('')+'</div>'+
     '<div class="chead" style="margin-top:2px"><span class="t" style="font-size:12px">导入 / 导出</span></div>'+
@@ -983,12 +1000,12 @@ function viewWatch(){
       '<td class="mini num">'+(w.date||((window.HEALTH&&HEALTH[w.m]&&HEALTH[w.m].date)||'2026-12-11'))+'</td><td><span class="chip t">'+String(w.g||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')+'</span></td><td class="mini">'+(w.note||'—')+'</td>'+
       '<td><div class="rowact"><button class="btn sm" data-openstock="'+w.c+'">研究</button><button class="btn sm" data-unwatch="'+w.c+'">'+ico('trash',12)+'</button></div></td></tr>';
     }).join('')
-      :'<tr><td colspan="11" style="text-align:center;color:var(--muted);padding:16px 0;font-size:12px">该分组暂无标的；可把 A 股、港股、美股加到同一分组</td></tr>')+
+      :'<tr><td colspan="11" style="text-align:center;color:var(--muted);padding:16px 0;font-size:12px">该分组暂无标的；可把 A 股、港股、美股、基金加到同一分组</td></tr>')+
     '</tbody></table></div>'+
     '<div class="bulk"><span>已选 <b class="num">0</b> 只</span><button class="btn sm">批量分组</button><button class="btn sm">批量设为通知</button>'+
-    '<button class="btn sm">批量移除</button><span style="margin-left:auto" class="mini">同一分组可混放 A / 港 / 美</span></div>'+
+    '<button class="btn sm">批量移除</button><span style="margin-left:auto" class="mini">同一分组可混放 A / 港 / 美 / 基金</span></div>'+
     srcBar('2026-12-11','Tushare Pro','自选列表本地保存')+'</div>';
-  return '<div class="phead"><div><div class="h">自选股</div></div><div class="s">跨市场统一管理：同一分组可放 A 股、港股、美股</div>'+
+  return '<div class="phead"><div><div class="h">自选股</div></div><div class="s">跨市场统一管理：同一分组可放 A 股、港股、美股、基金</div>'+
     '<div class="acts"><span class="chip ghost">'+ico('doc',12)+''+asOf().text+'</span></div></div>'+
     '<div class="watchgrid">'+left+'<div>'+cards+tb+'</div></div>';
 }
@@ -1612,7 +1629,7 @@ function simNew(){
     '<div class="f"><label>量化模型</label><select id="simVersion">'+options+'</select></div>'+
     '<div class="f"><label>初始资金（元）</label><input id="simInitial" type="number" min="10000" step="10000" value="1000000" /></div>'+
     '<div class="f"><label>标的范围</label><select id="simScope"><option value="全市场样本">全市场样本</option><option value="自选股">自选股</option></select></div>'+
-    '<div class="f"><label>运行市场</label><select id="simMarket"><option value="A"'+(mkt==='A'?' selected':'')+'>A 股</option><option value="HK"'+(mkt==='HK'?' selected':'')+'>港股</option><option value="US"'+(mkt==='US'?' selected':'')+'>美股</option></select></div>'+
+    '<div class="f"><label>运行市场</label><select id="simMarket"><option value="A"'+(mkt==='A'?' selected':'')+'>A 股</option><option value="HK"'+(mkt==='HK'?' selected':'')+'>港股</option><option value="US"'+(mkt==='US'?' selected':'')+'>美股</option><option value="F"'+(mkt==='F'?' selected':'')+'>基金</option></select></div>'+
     '<div class="chead" style="margin:8px 0 4px;padding:0"><span class="t" style="font-size:12px">交易成本</span></div>'+
     '<div class="f"><label>佣金比例</label><input id="simCommission" type="number" min="0" max="0.01" step="0.00001" value="0.00025" /><div class="mini">默认万 2.5 = 0.00025</div></div>'+
     '<div class="f"><label>最低佣金（元）</label><input id="simMinCommission" type="number" min="0" max="500" step="1" value="5" /></div>'+
@@ -1648,9 +1665,9 @@ var screenTab='list';
 var screenMarketFilter='ALL';
 var screenFid='f1';
 var FILTERS=[
- {id:'f1',name:'金叉超卖反转',cond:'MA5 上穿 MA10 且 RSI(6) < 30 且 量比 > 1.5',scope:'全市场',markets:['A','HK','US'],market_label:'A / 港 / 美',last:'2026-12-11 17:12',n:37,sched:'每日 17:30',src:'引用 策略 v3',run:'命中 37 · AI 入选 12'},
+ {id:'f1',name:'金叉超卖反转',cond:'MA5 上穿 MA10 且 RSI(6) < 30 且 量比 > 1.5',scope:'全市场',markets:['A','HK','US','F'],market_label:'A / 港 / 美 / 基金',last:'2026-12-11 17:12',n:37,sched:'每日 17:30',src:'引用 策略 v3',run:'命中 37 · AI 入选 12'},
  {id:'f2',name:'放量突破平台',cond:'量比 > 2 且 收盘 > MA20 且 情绪分 > 60',scope:'全市场',markets:['A'],market_label:'A 股',last:'2026-12-11 17:14',n:18,sched:'每日 17:30',src:'自定义',run:'命中 18 · AI 入选 5'},
- {id:'f3',name:'情绪转正 + 技术多头',cond:'情绪分 > 55 且 MA20 上行 且 舆情正面 ≥ 2',scope:'自选股',markets:['A','HK','US'],market_label:'A / 港 / 美',last:'2026-12-10 17:20',n:4,sched:'每周一',src:'自定义',run:'命中 4 · AI 入选 2'}
+ {id:'f3',name:'情绪转正 + 技术多头',cond:'情绪分 > 55 且 MA20 上行 且 舆情正面 ≥ 2',scope:'自选股',markets:['A','HK','US','F'],market_label:'A / 港 / 美 / 基金',last:'2026-12-10 17:20',n:4,sched:'每周一',src:'自定义',run:'命中 4 · AI 入选 2'}
 ];
 var SCREEN_ROWS=[
  {c:'600519',n:'贵州茅台',m:'A',p:'1,432.50',ch:0.83,hits:[['RSI(6) 28.4 < 30','p'],['MA5 上穿 MA10','p'],['量比 1.8×','b']]},
@@ -1663,10 +1680,10 @@ var SCREEN_ROWS=[
 function currentFilter(){
   var found=null;
   (FILTERS||[]).forEach(function(f){if(f.id===screenFid) found=f;});
-  return found||FILTERS[0]||{name:'筛选器',markets:['A','HK','US'],market_label:'A / 港 / 美'};
+  return found||FILTERS[0]||{name:'筛选器',markets:['A','HK','US','F'],market_label:'A / 港 / 美 / 基金'};
 }
 function syncScreenMarketsFromFilter(f){
-  var markets=(f&&f.markets)||['A','HK','US'];
+  var markets=(f&&f.markets)||['A','HK','US','F'];
   if(markets.length===1) screenMarketFilter=markets[0];
   else screenMarketFilter='ALL';
 }
@@ -1691,7 +1708,7 @@ function screenList(){
         '<div style="background:#fbfaf7;padding:7px 9px"><div class="mini">命中</div><div class="num" style="font-size:15px;font-weight:600;color:var(--ink)">'+f.n+' 只</div></div>'+
         '<div style="background:#fbfaf7;padding:7px 9px"><div class="mini">调度</div><div style="font-size:12px;color:var(--ink);margin-top:2px">'+f.sched+'</div></div>'+
         '<div style="background:#fbfaf7;padding:7px 9px"><div class="mini">范围</div><div style="font-size:12px;color:var(--ink);margin-top:2px">'+(f.scope==='自选股'?'自选股':(f.scope==='全市场'?'全市场':scopeText(f.scope)))+'</div></div>'+
-        '<div style="background:#fbfaf7;padding:7px 9px"><div class="mini">交易市场</div><div style="font-size:12px;color:var(--ink);margin-top:2px">'+(f.market_label||'A / 港 / 美')+'</div></div></div></div>'+
+        '<div style="background:#fbfaf7;padding:7px 9px"><div class="mini">交易市场</div><div style="font-size:12px;color:var(--ink);margin-top:2px">'+(f.market_label||'A / 港 / 美 / 基金')+'</div></div></div></div>'+
         '<div class="src" style="border-top:1px solid var(--line-2)"><span>来自：指标筛选 · 列表</span>'+
         '<span style="margin-left:auto;display:flex;gap:6px"><button class="btn sm" data-screenopen="'+f.id+'">打开详情</button>'+
         '<button class="btn sm">设为通知</button><button class="btn sm">'+ico('trash',12)+'</button></span></div></div>';
@@ -1714,7 +1731,7 @@ function screenDetail(){
   var flt=currentFilter();
   var rows=visibleScreenRows();
   var cats=['交易市场','技术指标','舆情指标','基础行情'];
-  var marketOpts=[{id:'A',label:'A 股'},{id:'HK',label:'港股'},{id:'US',label:'美股'}];
+  var marketOpts=[{id:'A',label:'A 股'},{id:'HK',label:'港股'},{id:'US',label:'美股'},{id:'F',label:'基金'}];
   var condRows=[['MA(5,10) 上穿','穿越','金叉'],['RSI(6)','小于','30'],['量比','大于','1.5']];
   var left='<div class="card" style="margin-bottom:12px"><div class="chead"><span class="t">条件构建器</span>'+
     '<div class="r"><span class="chip t">与回测策略共用同一条件集</span></div></div>'+
@@ -1723,19 +1740,19 @@ function screenDetail(){
       var on=i===0||i===1;
       return '<div class="cond" style="grid-template-columns:1fr auto;background:'+(on?'#fbfaf7':'transparent')+'" data-cat="'+i+'">'+
         '<div style="display:flex;align-items:center;gap:7px"><span class="chip t">'+ico('filter',11)+'</span><span style="color:var(--ink);font-weight:500">'+c+'</span></div>'+
-        '<span class="chip '+(on?'p':'t')+'">'+(i===0?(flt.market_label||'A / 港 / 美'):(i===1?condRows.length+' 条':'未设置'))+'</span></div>'+
+        '<span class="chip '+(on?'p':'t')+'">'+(i===0?(flt.market_label||'A / 港 / 美 / 基金'):(i===1?condRows.length+' 条':'未设置'))+'</span></div>'+
         (i===0?'<div style="padding:8px 12px 10px;display:flex;flex-wrap:wrap;gap:6px">'+
           '<button class="btn sm'+(screenMarketFilter==='ALL'?' pri':'')+'" data-screen-mkt="ALL">全部市场</button>'+
           marketOpts.map(function(opt){
             return '<button class="btn sm'+(screenMarketFilter===opt.id?' pri':'')+'" data-screen-mkt="'+opt.id+'">'+opt.label+'</button>';
           }).join('')+
-          '<div class="mini" style="width:100%;margin-top:4px;line-height:1.5">交易市场是筛选条件之一；结果表按所选市场过滤，A / 港 / 美可同屏对比。</div></div>':'')+
+          '<div class="mini" style="width:100%;margin-top:4px;line-height:1.5">交易市场是筛选条件之一；结果表按所选市场过滤，A / 港 / 美 / 基金可同屏对比。</div></div>':'')+
         (i===1?condRows.map(function(cr){return '<div class="cond"><div class="in2"><span>'+cr[0]+'</span></div>'+
           '<div class="in2"><span>'+cr[1]+'</span></div><div class="in2"><span>'+cr[2]+'</span></div></div>'}).join('')+
           '<div style="padding:7px 12px"><button class="btn sm">'+ico('plus',12)+'添加条件</button></div>':'');
     }).join('')+
     '<div style="padding:9px 12px 0;border-top:1px solid var(--line-2)"><div class="mini" style="margin-bottom:6px">可用指标</div>'+
-    '<div style="display:flex;flex-wrap:wrap;gap:5px">'+['交易市场 A/港/美','均线 MA(5,10,20,60)','MACD(12,26,9)','RSI(6,12,24)','成交量 / 量比','舆情情绪分','涨跌幅','振幅','换手率'].map(function(m){return '<span class="chip t">'+m+'</span>';}).join('')+'</div></div>'+
+    '<div style="display:flex;flex-wrap:wrap;gap:5px">'+['交易市场 A/港/美/基金','均线 MA(5,10,20,60)','MACD(12,26,9)','RSI(6,12,24)','成交量 / 量比','舆情情绪分','涨跌幅','振幅','换手率'].map(function(m){return '<span class="chip t">'+m+'</span>';}).join('')+'</div></div>'+
     '<div style="padding:11px 13px 0"><button class="btn pri" style="width:100%;justify-content:center" data-rerun="1">'+ico('play',12)+'保存并运行</button>'+
     '<button class="btn" style="width:100%;justify-content:center;margin-top:6px">'+ico('filter',12)+'另存为新筛选器</button></div>'+
     '</div></div>';
@@ -1870,8 +1887,106 @@ function notifyDetail(){
 function viewNotify(){
   return notifyTab==='detail'?notifyDetail():notifyList();
 }
+
+/* ================= page: 我的投资 ================= */
+var PORTFOLIO={summary:{cash:0,market_value:0,cost:0,unrealized:0,realized:0,equity:0,pnl:0,position_n:0,fill_n:0},positions:[],fills:[],curve:{dates:[],equity:[],market_value:[],cash:[]},as_of:null};
+var portSide='buy';
+var portErr='';
+function portMoney(v){
+  var n=Number(v||0);
+  var s=n<0?'-':'';
+  return s+'¥'+Math.abs(n).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
+}
+function portPct(v){
+  var n=Number(v||0)*100;
+  var c=n>0?'up':(n<0?'down':'muted');
+  return '<span class="num '+c+'">'+(n>0?'+':'')+n.toFixed(2)+'%</span>';
+}
+function portPnl(v){
+  var n=Number(v||0);
+  var c=n>0?'up':(n<0?'down':'muted');
+  var body=Math.abs(n).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
+  return '<span class="num '+c+'">'+(n>0?'+':(n<0?'-':''))+'¥'+body+'</span>';
+}
+function portChart(host){
+  if(!host) return;
+  var curve=(PORTFOLIO&&PORTFOLIO.curve)||{};
+  var dates=curve.dates||[];
+  var equity=curve.equity||[];
+  if(window.KLine&&window.KLine.available&&window.KLine.available()&&dates.length){
+    window.KLine.renderEquity(host, equity, null, dates, {height:200, mode:'nav'});
+    return;
+  }
+  if(!dates.length){
+    host.innerHTML='<div class="empty" style="padding:28px 16px"><div class="t">暂无曲线</div><div class="d">登记买卖后按日盯市生成权益曲线。</div></div>';
+    return;
+  }
+  host.innerHTML='<div class="empty" style="padding:28px 16px"><div class="t">图表组件未加载</div></div>';
+}
+function viewPortfolio(){
+  var S=PORTFOLIO.summary||{};
+  var positions=PORTFOLIO.positions||[];
+  var fills=PORTFOLIO.fills||[];
+  var today=(window.HEALTH&&HEALTH.A&&HEALTH.A.date)||'2026-12-15';
+  var stats='<div class="stats" style="grid-template-columns:repeat(3,1fr)">'+
+    '<div class="stat"><div class="l">总权益</div><div class="v num">'+(portMoney(S.equity))+'</div><div class="s">现金 + 持仓市值</div></div>'+
+    '<div class="stat"><div class="l">持仓市值</div><div class="v num">'+portMoney(S.market_value)+'</div><div class="s">成本 '+portMoney(S.cost)+'</div></div>'+
+    '<div class="stat"><div class="l">累计盈亏</div><div class="v">'+portPnl(S.pnl)+'</div><div class="s">浮动 '+portMoney(S.unrealized)+' · 已实现 '+portMoney(S.realized)+'</div></div>'+
+    '</div>';
+  var form='<div class="card"><div class="chead"><span class="t">登记买卖</span><span class="s">股票 / 基金等均可；样本外标的请手填名称与现价</span></div>'+
+    '<div class="pill" style="margin:0 12px 10px">'+
+      '<button type="button" data-port-side="buy" class="'+(portSide==='buy'?'on':'')+'">买入</button>'+
+      '<button type="button" data-port-side="sell" class="'+(portSide==='sell'?'on':'')+'">卖出</button></div>'+
+    (portErr?'<div class="autherr" style="margin:0 12px 8px;display:block">'+escAttr(portErr)+'</div>':'')+
+    '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:0 12px 12px">'+
+      '<div class="f"><label>代码</label><input id="portCode" maxlength="12" placeholder="600519 / 510300" /></div>'+
+      '<div class="f"><label>名称</label><input id="portName" maxlength="40" placeholder="可选，样本内自动带出" /></div>'+
+      '<div class="f"><label>市场</label><select id="portMarket"><option value="A">A 股</option><option value="HK">港股</option><option value="US">美股</option><option value="F">基金</option></select></div>'+
+      '<div class="f"><label>日期</label><input id="portDate" type="date" value="'+today+'" /></div>'+
+      '<div class="f"><label>价格</label><input id="portPrice" type="number" min="0" step="0.001" placeholder="成交价 / 净值" /></div>'+
+      '<div class="f"><label>数量</label><input id="portQty" type="number" min="0" step="1" placeholder="股 / 份" /></div>'+
+      '<div class="f"><label>手续费</label><input id="portFee" type="number" min="0" step="0.01" value="0" /></div>'+
+      '<div class="f" style="grid-column:span 2"><label>备注</label><input id="portNote" maxlength="80" placeholder="可选" /></div></div>'+
+    '<div style="padding:0 12px 14px;display:flex;gap:8px;align-items:center">'+
+      '<button class="btn pri" data-port-submit="1">'+(portSide==='buy'?'登记买入':'登记卖出')+'</button>'+
+      '<span class="mini">卖出按 FIFO 扣减成本；总权益从 0 起算即累计盈亏</span></div></div>';
+  var posTb='<div class="card"><div class="chead"><span class="t">当前持仓</span><span class="s">'+positions.length+' 只</span></div>'+
+    '<div class="tbwrap"><table class="tb"><thead><tr><th style="width:56px">市场</th><th style="width:74px">代码</th><th style="width:120px">名称</th>'+
+    '<th class="r">数量</th><th class="r">成本价</th><th class="r">现价</th><th class="r">市值</th><th class="r">浮动盈亏</th><th class="r">收益率</th><th></th></tr></thead><tbody>'+
+    (positions.length?positions.map(function(p){
+      return '<tr><td>'+marketChip(p.m)+'</td><td class="num">'+p.c+'</td><td>'+escAttr(p.n)+'</td>'+
+        '<td class="r num">'+Number(p.qty).toLocaleString('zh-CN')+'</td>'+
+        '<td class="r num">'+Number(p.avg).toFixed(3)+'</td>'+
+        '<td class="r num">'+Number(p.mark).toFixed(3)+'</td>'+
+        '<td class="r num">'+portMoney(p.mv)+'</td>'+
+        '<td class="r">'+portPnl(p.upnl)+'</td>'+
+        '<td class="r">'+portPct(p.upnl_pct)+'</td>'+
+        '<td><button class="btn sm" data-port-mark="'+escAttr(p.c)+'">改现价</button></td></tr>';
+    }).join(''):'<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:16px 0;font-size:12px">暂无持仓，先登记一笔买入</td></tr>')+
+    '</tbody></table></div></div>';
+  var fillTb='<div class="card"><div class="chead"><span class="t">成交记录</span><span class="s">'+fills.length+' 笔</span></div>'+
+    '<div class="tbwrap"><table class="tb"><thead><tr><th style="width:96px">日期</th><th style="width:56px">方向</th><th style="width:56px">市场</th><th style="width:74px">代码</th><th style="width:110px">名称</th>'+
+    '<th class="r">价格</th><th class="r">数量</th><th class="r">手续费</th><th class="r">金额</th><th></th></tr></thead><tbody>'+
+    (fills.length?fills.map(function(f){
+      var amt=(Number(f.price)*Number(f.qty))+(f.side==='buy'?Number(f.fee):-Number(f.fee));
+      return '<tr><td class="num">'+f.date+'</td><td><span class="chip '+(f.side==='buy'?'p':'t')+'">'+(f.side==='buy'?'买入':'卖出')+'</span></td>'+
+        '<td>'+marketChip(f.market)+'</td><td class="num">'+f.code+'</td><td>'+escAttr(f.name)+'</td>'+
+        '<td class="r num">'+Number(f.price).toFixed(3)+'</td><td class="r num">'+Number(f.qty).toLocaleString('zh-CN')+'</td>'+
+        '<td class="r num">'+Number(f.fee).toFixed(2)+'</td><td class="r num">'+portMoney(amt)+'</td>'+
+        '<td><button class="btn sm" data-port-del="'+escAttr(f.id)+'">'+ico('trash',12)+'</button></td></tr>';
+    }).join(''):'<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:16px 0;font-size:12px">还没有成交记录</td></tr>')+
+    '</tbody></table></div></div>';
+  return '<div class="phead"><div><div class="h">我的投资</div></div><div class="s">登记真实买卖 · 自动算持仓、盈亏与权益曲线</div>'+
+    '<div class="acts"><span class="chip ghost">'+ico('doc',12)+' '+(PORTFOLIO.as_of||today)+'</span></div></div>'+
+    stats+
+    '<div class="card" style="margin:12px 0"><div class="chead"><span class="t">权益曲线</span><span class="s">现金 + 持仓市值（盯市）</span></div>'+
+    '<div id="porteq" class="chartbox" style="height:220px;padding:8px 10px 12px"></div></div>'+
+    form+
+    '<div style="height:12px"></div>'+posTb+
+    '<div style="height:12px"></div>'+fillTb;
+}
 /* ================= view map + interactions ================= */
-var VIEW={home:viewHome,quote:viewQuote,watch:viewWatch,backtest:viewBacktest,sim:viewSim,screen:viewScreen,notify:viewNotify};
+var VIEW={home:viewHome,quote:viewQuote,watch:viewWatch,portfolio:viewPortfolio,backtest:viewBacktest,sim:viewSim,screen:viewScreen,notify:viewNotify};
 var simTab='list', simSel=0;
 function simTabs(){
   return '<div class="modtabs"><button data-simtab="list" class="'+(simTab==='list'?'on':'')+'">实例列表</button>'+
@@ -1922,6 +2037,12 @@ function afterRender(p){
     if(gi){gi.focus();gi.select();}
     else if(ai){ai.focus();}
   }
+  if(p==='portfolio'){
+    var pe=document.getElementById('porteq');
+    if(pe)portChart(pe);
+    var pc=document.getElementById('portCode');
+    if(pc)pc.focus();
+  }
   if(!document.__dgBound){document.__dgBound=true;
   document.addEventListener('click',function(e){
     var wmask=e.target.closest('[data-watch-pick-mask]');
@@ -1966,6 +2087,80 @@ function afterRender(p){
     var wopen=e.target.closest('[data-watch]');
     if(wopen){
       openWatchPick(wopen.getAttribute('data-watch'));
+      return;
+    }
+    var pside=e.target.closest('[data-port-side]');
+    if(pside){portSide=pside.getAttribute('data-port-side')||'buy';portErr='';render();return;}
+    var psub=e.target.closest('[data-port-submit]');
+    if(psub){
+      var codeEl=document.getElementById('portCode');
+      var nameEl=document.getElementById('portName');
+      var mktEl=document.getElementById('portMarket');
+      var dateEl=document.getElementById('portDate');
+      var priceEl=document.getElementById('portPrice');
+      var qtyEl=document.getElementById('portQty');
+      var feeEl=document.getElementById('portFee');
+      var noteEl=document.getElementById('portNote');
+      var code=codeEl?String(codeEl.value||'').trim().toUpperCase():'';
+      var name=nameEl?String(nameEl.value||'').trim():'';
+      var market=mktEl?mktEl.value:'A';
+      if(!name && window.SYMBOLS){
+        (SYMBOLS||[]).forEach(function(s){ if(s.c===code){ name=s.n; market=s.m||market; }});
+      }
+      var body={
+        side:portSide,
+        code:code,
+        name:name,
+        market:market,
+        date:dateEl?dateEl.value:'',
+        price:priceEl?Number(priceEl.value):0,
+        qty:qtyEl?Number(qtyEl.value):0,
+        fee:feeEl?Number(feeEl.value||0):0,
+        note:noteEl?String(noteEl.value||'').trim():''
+      };
+      fetch('/api/portfolio/fill',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+        .then(function(r){
+          return r.json().then(function(j){
+            if(r.status===401){ location.reload(); throw new Error('auth'); }
+            if(!r.ok) throw new Error((j&&j.detail)||'保存失败');
+            return j;
+          });
+        })
+        .then(function(snap){
+          portErr='';
+          if(typeof applyLive==='function') applyLive(snap);
+          render();
+        })
+        .catch(function(err){
+          portErr=(err&&err.message)||'保存失败';
+          render();
+        });
+      return;
+    }
+    var pdel=e.target.closest('[data-port-del]');
+    if(pdel){
+      var fid=pdel.getAttribute('data-port-del');
+      if(!fid) return;
+      if(typeof fetch==='function'){
+        fetch('/api/portfolio/fill/'+encodeURIComponent(fid),{method:'DELETE'}).then(asJSON).then(function(){
+          return reloadSnap();
+        }).catch(function(){ portErr='删除失败'; render(); });
+      }
+      return;
+    }
+    var pmark=e.target.closest('[data-port-mark]');
+    if(pmark){
+      var mc=pmark.getAttribute('data-port-mark');
+      var px=window.prompt('更新 '+mc+' 的现价（用于样本外标的盯市）','');
+      if(px==null) return;
+      var price=Number(px);
+      if(!(price>0)){ portErr='现价必须大于 0'; render(); return; }
+      if(typeof postJSON==='function'){
+        postJSON('/api/portfolio/mark',{code:mc,price:price}).then(function(){
+          portErr='';
+          return reloadSnap();
+        }).catch(function(){ portErr='更新现价失败'; render(); });
+      }
       return;
     }
     var mk=e.target.closest('[data-mk]');

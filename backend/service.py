@@ -22,6 +22,7 @@ from backend.engines import (
     walk_forward,
 )
 from backend.markets import MARKETS, cost_params, resolve_trading_day
+from backend import portfolio as portfolio_lib
 from backend import tushare_client
 from backend.universe import SYMBOLS, build_universe, last_signal_ok
 
@@ -95,11 +96,15 @@ def _pct(value: float, signed: bool = True) -> str:
 
 
 def _vol_text(shares: float, market: str) -> str:
-    if market == "A":
+    if market in ("A", "F"):
+        if shares <= 0:
+            return "—"
         hands = shares / 100
+        unit = "万手" if market == "A" else "万份"
+        unit_s = "手" if market == "A" else "份"
         if hands >= 10000:
-            return f"{hands / 10000:.1f} 万手"
-        return f"{hands:,.0f} 手"
+            return f"{hands / 10000:.1f} {unit}"
+        return f"{hands:,.0f} {unit_s}"
     if shares >= 1e8:
         return f"{shares / 1e8:.2f} 亿股"
     if shares >= 1e4:
@@ -159,6 +164,8 @@ class World:
             for s in SYMBOLS
             if s.watch
         }
+        self.portfolio_fills: list[dict] = []
+        self.portfolio_marks: dict[str, float] = {}
         self.inbox: list[dict] = []
         self.notifications = self._seed_notifications()
         self._replay_notifications()
@@ -166,7 +173,7 @@ class World:
         self.report_pack: dict[str, dict] = {}
         self.alt_reports: dict[str, dict] = {}
         started = time.perf_counter()
-        for market in ("A", "HK", "US"):
+        for market in MARKETS:
             self._ensure_report(market, diagnostics=(market == "A"))
         self.boot_ms = int((time.perf_counter() - started) * 1000)
         self.sims = self._seed_sims()
@@ -198,7 +205,7 @@ class World:
         self.hfq = {code: make_frame(series, "hfq") for code, series in self.series.items()}
         self.alt_reports.clear()
         self.report_pack.clear()
-        for market in ("A", "HK", "US"):
+        for market in MARKETS:
             self._ensure_report(market, diagnostics=(market == "A"))
         self.refresh_screens()
 
@@ -282,7 +289,7 @@ class World:
                 "name": "金叉超卖反转",
                 "entry": v3["entry"],
                 "scope": "全市场",
-                "markets": ["A", "HK", "US"],
+                "markets": ["A", "HK", "US", "F"],
                 "sched": "每日收盘后",
                 "src": f"引用 策略 {v3['version']}",
                 "version": v3["version"],
@@ -309,7 +316,7 @@ class World:
                     {"id": "ma_up", "n": 20},
                 ],
                 "scope": "自选股",
-                "markets": ["A", "HK", "US"],
+                "markets": ["A", "HK", "US", "F"],
                 "sched": "每周一",
                 "src": "自定义",
                 "version": None,
@@ -322,9 +329,9 @@ class World:
     def _run_filter(self, flt: dict) -> dict:
         started = time.perf_counter()
         rows = []
-        markets = [m for m in (flt.get("markets") or ["A", "HK", "US"]) if m in ("A", "HK", "US")]
+        markets = [m for m in (flt.get("markets") or list(MARKETS)) if m in MARKETS]
         if not markets:
-            markets = ["A", "HK", "US"]
+            markets = list(MARKETS)
         for market in markets:
             as_of = self.health[market].get("screen_date")
             if not as_of:
@@ -657,6 +664,7 @@ class World:
             "source": self.source,
             "prompt": PROMPT_VERSION,
             "feed_errors": self.feed_errors[:12],
+            "portfolio": self.portfolio_view(),
         }
 
     def _health_view(self) -> dict:
@@ -811,22 +819,24 @@ class World:
         return [{"s": src, "t": title, "time": as_of[5:] + " 18:00", "k": "a"} for title, src in titles]
 
     def _market_labels(self, markets: list[str] | None) -> str:
-        order = [m for m in ("A", "HK", "US") if m in (markets or ("A", "HK", "US"))]
-        if not order or len(order) == 3:
-            return "A / 港 / 美"
+        order = [m for m in MARKETS if m in (markets or MARKETS)]
+        if not order:
+            order = list(MARKETS)
+        if order == list(MARKETS):
+            return "A / 港 / 美 / 基金"
         return " / ".join(MARKETS[m].label for m in order)
 
     def _filter_cards(self) -> list[dict]:
         cards = []
         for flt in self.filters:
             run = self.screen_runs[flt["id"]]
-            markets = [m for m in (flt.get("markets") or ["A", "HK", "US"]) if m in ("A", "HK", "US")]
+            markets = [m for m in (flt.get("markets") or list(MARKETS)) if m in MARKETS]
             cards.append({
                 "id": flt["id"],
                 "name": flt["name"],
                 "cond": self._cond_text(flt["entry"]),
                 "scope": flt["scope"],
-                "markets": markets or ["A", "HK", "US"],
+                "markets": markets or list(MARKETS),
                 "market_label": self._market_labels(markets),
                 "last": run["at"],
                 "n": len(run["rows"]),
@@ -1088,6 +1098,8 @@ class World:
             "inbox": self.inbox,
             "sims": sims,
             "models": self.models,
+            "portfolio_fills": self.portfolio_fills,
+            "portfolio_marks": self.portfolio_marks,
         }
 
     def restore_state(self, state: dict) -> None:
@@ -1118,7 +1130,7 @@ class World:
         if isinstance(specs, list) and specs:
             rebuilt = []
             for spec in specs:
-                if spec.get("market") not in ("A", "HK", "US"):
+                if spec.get("market") not in MARKETS:
                     continue
                 try:
                     self.version(spec.get("version"))
@@ -1141,6 +1153,29 @@ class World:
                 rebuilt.append(sim)
             if rebuilt:
                 self.sims = rebuilt
+        fills = []
+        for item in state.get("portfolio_fills") or []:
+            if not isinstance(item, dict):
+                continue
+            try:
+                fills.append(portfolio_lib.normalize_fill(item, fill_id=str(item.get("id") or "") or None))
+            except ValueError:
+                continue
+        try:
+            portfolio_lib.positions_from_fills(fills)
+            self.portfolio_fills = fills
+        except ValueError:
+            self.portfolio_fills = []
+        marks = state.get("portfolio_marks")
+        self.portfolio_marks = {}
+        if isinstance(marks, dict):
+            for code, px in marks.items():
+                try:
+                    value = float(px)
+                except (TypeError, ValueError):
+                    continue
+                if value > 0:
+                    self.portfolio_marks[str(code).upper()[:12]] = value
         self.refresh_screens()
 
     def quote_bars(self, code: str, mode: str) -> dict:
@@ -1242,6 +1277,78 @@ class World:
     def remove_watch(self, code: str) -> None:
         self.watch.pop(code, None)
         self.refresh_screens()
+
+    def _series_marks(self) -> dict[str, float]:
+        out: dict[str, float] = {}
+        for code, series in self.series.items():
+            if series.raw_close:
+                out[code] = float(series.raw_close[-1])
+        return out
+
+    def portfolio_view(self) -> dict:
+        series_px = self._series_marks()
+        positions, summary = portfolio_lib.positions_from_fills(
+            self.portfolio_fills,
+            marks=self.portfolio_marks,
+            series_price=series_px,
+        )
+        end = None
+        for info in self.health.values():
+            if info.get("as_of"):
+                end = info["as_of"]
+                break
+        curve = portfolio_lib.equity_curve(
+            self.portfolio_fills,
+            series_map=self.series,
+            marks=self.portfolio_marks,
+            end=end,
+        )
+        fills = sorted(
+            self.portfolio_fills,
+            key=lambda row: (row["date"], row["id"]),
+            reverse=True,
+        )
+        return {
+            "summary": summary,
+            "positions": positions,
+            "fills": fills,
+            "curve": curve,
+            "as_of": end,
+        }
+
+    def add_portfolio_fill(self, raw: dict) -> dict:
+        code = str(raw.get("code") or "").strip().upper()
+        symbol = self.symbols.get(code)
+        payload = dict(raw)
+        if symbol is not None:
+            payload.setdefault("name", symbol.name)
+            payload.setdefault("market", symbol.market)
+            if payload.get("price") in (None, "", 0, "0"):
+                series = self.series.get(code)
+                if series and series.raw_close:
+                    payload["price"] = series.raw_close[-1]
+        fill_id = portfolio_lib.new_fill_id(self.portfolio_fills, self.now)
+        fill = portfolio_lib.normalize_fill(payload, fill_id=fill_id)
+        trial = self.portfolio_fills + [fill]
+        portfolio_lib.positions_from_fills(trial)  # 校验可卖数量等
+        self.portfolio_fills = trial
+        return fill
+
+    def remove_portfolio_fill(self, fill_id: str) -> None:
+        remain = [row for row in self.portfolio_fills if row.get("id") != fill_id]
+        if len(remain) == len(self.portfolio_fills):
+            raise KeyError(fill_id)
+        portfolio_lib.positions_from_fills(remain)
+        self.portfolio_fills = remain
+
+    def set_portfolio_mark(self, code: str, price: float) -> None:
+        code = code.strip().upper()
+        if price <= 0:
+            raise ValueError("标记价格必须大于 0")
+        self.portfolio_marks[code] = float(price)
+
+    def clear_portfolio_mark(self, code: str) -> None:
+        self.portfolio_marks.pop(code.strip().upper(), None)
 
     def set_notify_status(self, nid: str, action: str) -> dict:
         note = next(item for item in self.notifications if item["id"] == nid)

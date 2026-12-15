@@ -119,6 +119,33 @@ MARKETS: dict[str, MarketRule] = {
         default_limit=0.0,
         chi_next_limit=0.0,
     ),
+    "F": MarketRule(
+        id="F",
+        label="基金",
+        full="公募基金 / 场内 ETF",
+        currency="CNY",
+        symbol="¥",
+        timezone="Asia/Shanghai",
+        calendar_name="SSE / SZSE 日历（同 A 股）",
+        ready_time=time(17, 0),
+        session=((time(9, 30), time(11, 30)), (time(13, 0), time(15, 0))),
+        settlement="场内 T+1 · 场外按确认日",
+        limit_text="场内 ETF 无涨跌停 · 场外按净值",
+        lot_text="场内整手 100 份 · 场外按份申购",
+        hours_text="场内 09:30–11:30 / 13:00–15:00 · 场外净值日终更新",
+        fx_text="人民币计价，无汇率折算",
+        fee_text="场内佣金（无印花税）· 场外申赎费另计",
+        benchmark="沪深300",
+        scope_all="公募基金样本",
+        pool_label="研究样本",
+        commission=0.00025,
+        min_commission=5.0,
+        stamp_buy=0.0,
+        stamp_sell=0.0,
+        slippage=0.0003,
+        default_limit=0.0,
+        chi_next_limit=0.0,
+    ),
 }
 
 
@@ -195,7 +222,7 @@ _US_HOLIDAYS = _closed_ranges(
     ("2026-11-26", "2026-11-26"),
     ("2026-12-25", "2026-12-25"),
 )
-HOLIDAYS = {"A": _A_HOLIDAYS, "HK": _HK_HOLIDAYS, "US": _US_HOLIDAYS}
+HOLIDAYS = {"A": _A_HOLIDAYS, "HK": _HK_HOLIDAYS, "US": _US_HOLIDAYS, "F": _A_HOLIDAYS}
 
 
 def is_trading_day(market: str, day: date) -> bool:

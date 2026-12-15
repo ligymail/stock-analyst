@@ -68,6 +68,12 @@ SYMBOLS: tuple[Symbol, ...] = (
     Symbol("SPCX", "SpaceX", "US", "航天", 128.40, "breakout", group="长期看好", note="主线", lot=1, watch=True),
     Symbol("AMZN", "Amazon.com Inc.", "US", "零售", 210.40, "drift", group="美股核心", lot=1),
     Symbol("BRK.B", "Berkshire Hathaway", "US", "金融", 498.10, "drift", group="美股观察", lot=1, watch=True),
+    # 基金：场内 ETF/LOF 走 fund_daily；场外开放式走 fund_nav（净值合成 OHLC）
+    Symbol("510300", "沪深300ETF", "F", "宽基ETF", 4.52, "oversold", 0.030, 0.0018, "基金观察", "主线", 100, sentiment=None, watch=True),
+    Symbol("159915", "创业板ETF", "F", "宽基ETF", 2.18, "breakout", group="基金观察", note="突破", lot=100, watch=True),
+    Symbol("510500", "中证500ETF", "F", "宽基ETF", 6.35, "drift", group="基金观察", lot=100, watch=True),
+    Symbol("110022", "易方达消费", "F", "股票型", 3.85, "oversold", 0.028, 0.0016, "基金观察", "", 1, sentiment=None, watch=True),
+    Symbol("161725", "招商白酒", "F", "股票型", 1.12, "drift", group="基金观察", lot=1, watch=True),
 )
 
 
@@ -180,6 +186,12 @@ def build_symbol(symbol: Symbol, dates: list[date]) -> BarSeries:
     volume = [rng.uniform(8e5, 1.6e6) for _ in range(n)]
     if symbol.market == "US":
         volume = [v / 20 for v in volume]
+    if symbol.market == "F" and not symbol.code.startswith(("15", "51", "56", "58")):
+        # 场外开放式：本地样本用净值近似 OHLC；量仅供指标自检，实盘 Tushare 净值为 0
+        raw_open = list(raw_close)
+        raw_high = [c * (1 + rng.uniform(0.0, 0.0008)) for c in raw_close]
+        raw_low = [c * (1 - rng.uniform(0.0, 0.0008)) for c in raw_close]
+        volume = [rng.uniform(1e4, 4e4) for _ in range(n)]
     spike = 3.1 if symbol.pattern == "breakout" else 1.85
     for price_i in signal_prices:
         if price_i <= 0 or price_i >= n:
@@ -203,7 +215,7 @@ def build_symbol(symbol: Symbol, dates: list[date]) -> BarSeries:
 
 def build_universe(end: date) -> dict[str, BarSeries]:
     start = date(2024, 1, 2)
-    calendars = {m: trading_days(m, start, end) for m in ("A", "HK", "US")}
+    calendars = {m: trading_days(m, start, end) for m in ("A", "HK", "US", "F")}
     out: dict[str, BarSeries] = {}
     for symbol in SYMBOLS:
         days = calendars[symbol.market]

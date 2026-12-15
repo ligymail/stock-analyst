@@ -1,0 +1,276 @@
+"""个人实盘持仓账本：买卖登记、FIFO 成本、盯市与权益曲线。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from typing import Any
+
+
+def _f(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _s(value: Any, limit: int = 40) -> str:
+    return str(value or "").strip()[:limit]
+
+
+def normalize_fill(raw: dict, *, fill_id: str | None = None) -> dict:
+    side = _s(raw.get("side"), 8).lower()
+    if side not in ("buy", "sell"):
+        raise ValueError("方向只能是买入或卖出")
+    code = _s(raw.get("code"), 12).upper()
+    if not code:
+        raise ValueError("缺少代码")
+    trade_date = _s(raw.get("date"), 10)
+    try:
+        date.fromisoformat(trade_date)
+    except ValueError as exc:
+        raise ValueError("日期格式应为 YYYY-MM-DD") from exc
+    price = _f(raw.get("price"))
+    qty = _f(raw.get("qty"))
+    fee = _f(raw.get("fee"))
+    if price <= 0:
+        raise ValueError("价格必须大于 0")
+    if qty <= 0:
+        raise ValueError("数量必须大于 0")
+    if fee < 0:
+        raise ValueError("手续费不能为负")
+    market = _s(raw.get("market"), 4).upper() or "A"
+    name = _s(raw.get("name"), 40) or code
+    note = _s(raw.get("note"), 80)
+    return {
+        "id": fill_id or _s(raw.get("id"), 24) or f"f{trade_date.replace('-', '')}{code}",
+        "side": side,
+        "code": code,
+        "name": name,
+        "market": market,
+        "date": trade_date,
+        "price": round(price, 6),
+        "qty": round(qty, 6),
+        "fee": round(fee, 4),
+        "note": note,
+    }
+
+
+@dataclass
+class _Lot:
+    qty: float
+    cost: float  # 含手续费摊入的总成本
+
+
+def _fifo_apply(fills: list[dict]) -> tuple[dict[str, list[_Lot]], float, float, dict[str, dict]]:
+    """返回 open_lots、cash、realized_pnl、meta(code→name/market)。"""
+    lots: dict[str, list[_Lot]] = {}
+    meta: dict[str, dict] = {}
+    cash = 0.0
+    realized = 0.0
+    ordered = sorted(fills, key=lambda row: (row["date"], 0 if row["side"] == "buy" else 1, row["id"]))
+    for fill in ordered:
+        code = fill["code"]
+        meta[code] = {"name": fill["name"], "market": fill["market"]}
+        qty = float(fill["qty"])
+        price = float(fill["price"])
+        fee = float(fill["fee"])
+        if fill["side"] == "buy":
+            cash -= price * qty + fee
+            lots.setdefault(code, []).append(_Lot(qty=qty, cost=price * qty + fee))
+            continue
+        held = sum(lot.qty for lot in lots.get(code, []))
+        if qty > held + 1e-9:
+            raise ValueError(f"{code} 可卖数量不足（持有 {held:g}，卖出 {qty:g}）")
+        cash += price * qty - fee
+        remain = qty
+        proceeds = price * qty - fee
+        cost_basis = 0.0
+        open_lots = lots.get(code, [])
+        while remain > 1e-12 and open_lots:
+            lot = open_lots[0]
+            take = min(lot.qty, remain)
+            ratio = take / lot.qty if lot.qty else 0.0
+            cost_basis += lot.cost * ratio
+            lot.qty -= take
+            lot.cost -= lot.cost * ratio
+            remain -= take
+            if lot.qty <= 1e-12:
+                open_lots.pop(0)
+        realized += proceeds - cost_basis
+        if not open_lots and code in lots:
+            lots.pop(code, None)
+    return lots, cash, realized, meta
+
+
+def positions_from_fills(
+    fills: list[dict],
+    *,
+    marks: dict[str, float] | None = None,
+    series_price: dict[str, float] | None = None,
+) -> tuple[list[dict], dict]:
+    lots, cash, realized, meta = _fifo_apply(fills)
+    marks = marks or {}
+    series_price = series_price or {}
+    positions = []
+    market_value = 0.0
+    cost_total = 0.0
+    for code, open_lots in sorted(lots.items()):
+        qty = sum(lot.qty for lot in open_lots)
+        cost = sum(lot.cost for lot in open_lots)
+        if qty <= 1e-12:
+            continue
+        mark = marks.get(code)
+        if mark is None:
+            mark = series_price.get(code)
+        if mark is None:
+            # 回退到最近一笔成交价
+            for fill in reversed(sorted(fills, key=lambda row: (row["date"], row["id"]))):
+                if fill["code"] == code:
+                    mark = float(fill["price"])
+                    break
+        mark = float(mark or 0.0)
+        avg = cost / qty if qty else 0.0
+        mv = mark * qty
+        upnl = mv - cost
+        market_value += mv
+        cost_total += cost
+        info = meta.get(code) or {"name": code, "market": "A"}
+        positions.append(
+            {
+                "c": code,
+                "n": info["name"],
+                "m": info["market"],
+                "qty": round(qty, 6),
+                "avg": round(avg, 6),
+                "cost": round(cost, 2),
+                "mark": round(mark, 6),
+                "mv": round(mv, 2),
+                "upnl": round(upnl, 2),
+                "upnl_pct": round(upnl / cost, 6) if cost else 0.0,
+                "mark_src": "manual" if code in marks else ("series" if code in series_price else "last_fill"),
+            }
+        )
+    equity = cash + market_value
+    summary = {
+        "cash": round(cash, 2),
+        "market_value": round(market_value, 2),
+        "cost": round(cost_total, 2),
+        "unrealized": round(market_value - cost_total, 2),
+        "realized": round(realized, 2),
+        "equity": round(equity, 2),
+        "pnl": round(equity, 2),  # 现金从 0 起算时，权益即累计盈亏
+        "position_n": len(positions),
+        "fill_n": len(fills),
+    }
+    return positions, summary
+
+
+def _price_on(series_map: dict[str, Any], code: str, day: str) -> float | None:
+    series = series_map.get(code)
+    if series is None:
+        return None
+    dates = series.dates
+    closes = series.raw_close
+    if not dates:
+        return None
+    # 取不超过 day 的最近收盘
+    lo, hi = 0, len(dates) - 1
+    best = None
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if dates[mid] <= day:
+            best = mid
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    if best is None:
+        return None
+    return float(closes[best])
+
+
+def equity_curve(
+    fills: list[dict],
+    *,
+    series_map: dict[str, Any],
+    marks: dict[str, float] | None = None,
+    end: str | None = None,
+) -> dict:
+    """按日重建权益：当日现金 + 持仓盯市。"""
+    if not fills:
+        return {"dates": [], "equity": [], "market_value": [], "cash": []}
+    marks = marks or {}
+    ordered = sorted(fills, key=lambda row: (row["date"], 0 if row["side"] == "buy" else 1, row["id"]))
+    start = ordered[0]["date"]
+    end = end or ordered[-1]["date"]
+    # 用样本里任意一只股票的日历更准；没有则按自然日跳周末
+    calendar: list[str] = []
+    for series in series_map.values():
+        calendar = [d for d in series.dates if start <= d <= end]
+        if calendar:
+            break
+    if not calendar:
+        cursor = date.fromisoformat(start)
+        last = date.fromisoformat(end)
+        while cursor <= last:
+            if cursor.weekday() < 5:
+                calendar.append(cursor.isoformat())
+            cursor += timedelta(days=1)
+
+    lots: dict[str, list[_Lot]] = {}
+    cash = 0.0
+    fi = 0
+    dates, equity, mvs, cashes = [], [], [], []
+    for day in calendar:
+        while fi < len(ordered) and ordered[fi]["date"] <= day:
+            fill = ordered[fi]
+            fi += 1
+            code = fill["code"]
+            qty = float(fill["qty"])
+            price = float(fill["price"])
+            fee = float(fill["fee"])
+            if fill["side"] == "buy":
+                cash -= price * qty + fee
+                lots.setdefault(code, []).append(_Lot(qty=qty, cost=price * qty + fee))
+            else:
+                cash += price * qty - fee
+                remain = qty
+                open_lots = lots.get(code, [])
+                while remain > 1e-12 and open_lots:
+                    lot = open_lots[0]
+                    take = min(lot.qty, remain)
+                    ratio = take / lot.qty if lot.qty else 0.0
+                    lot.qty -= take
+                    lot.cost -= lot.cost * ratio
+                    remain -= take
+                    if lot.qty <= 1e-12:
+                        open_lots.pop(0)
+                if code in lots and not lots[code]:
+                    lots.pop(code, None)
+        mv = 0.0
+        for code, open_lots in lots.items():
+            qty = sum(lot.qty for lot in open_lots)
+            if qty <= 1e-12:
+                continue
+            px = marks.get(code)
+            if px is None:
+                px = _price_on(series_map, code, day)
+            if px is None:
+                px = open_lots[-1].cost / open_lots[-1].qty if open_lots[-1].qty else 0.0
+            mv += float(px) * qty
+        dates.append(day)
+        cashes.append(round(cash, 2))
+        mvs.append(round(mv, 2))
+        equity.append(round(cash + mv, 2))
+    return {"dates": dates, "equity": equity, "market_value": mvs, "cash": cashes}
+
+
+def new_fill_id(existing: list[dict], now: datetime | None = None) -> str:
+    stamp = (now or datetime.now()).strftime("%Y%m%d%H%M%S")
+    base = f"p{stamp}"
+    if not any(row.get("id") == base for row in existing):
+        return base
+    n = 1
+    while any(row.get("id") == f"{base}_{n}" for row in existing):
+        n += 1
+    return f"{base}_{n}"

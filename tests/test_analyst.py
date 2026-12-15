@@ -174,9 +174,11 @@ class AnalystTest(unittest.TestCase):
     def test_min_commission_settlement_and_raw_bars(self):
         self.assertEqual(trade_cost("A", 100, "buy"), 5.0)
         self.assertEqual(MARKETS["HK"].settlement, "T+2 交收")
+        self.assertEqual(MARKETS["F"].stamp_sell, 0.0)
         self.assertFalse(_sellable("HK", 0, 1))
         self.assertTrue(_sellable("HK", 0, 2))
         self.assertTrue(_sellable("A", 0, 1))
+        self.assertTrue(_sellable("F", 0, 1))
         series = self.world.series["000858"]
         raw_close = series.adjusted("raw")[3]
         qfq_close = series.adjusted("qfq")[3]
@@ -190,11 +192,21 @@ class AnalystTest(unittest.TestCase):
         a = next(s for s in SYMBOLS if s.code == "600519")
         hk = next(s for s in SYMBOLS if s.code == "01810")
         us = next(s for s in SYMBOLS if s.code == "AAPL")
+        etf = next(s for s in SYMBOLS if s.code == "510300")
+        ofund = next(s for s in SYMBOLS if s.code == "110022")
         self.assertEqual(tushare_client.ts_code(a), "600519.SH")
         self.assertEqual(tushare_client.ts_code(hk), "01810.HK")
         self.assertEqual(tushare_client.ts_code(us), "AAPL")
+        self.assertEqual(tushare_client.ts_code(etf), "510300.SH")
+        self.assertEqual(tushare_client.ts_code(ofund), "110022.OF")
+        self.assertTrue(tushare_client.is_exchange_fund("510300"))
+        self.assertFalse(tushare_client.is_exchange_fund("110022"))
         self.assertEqual(self.world.source, "本地研究样本")
         self.assertTrue(any(s.code == "SPCX" for s in SYMBOLS))
+        self.assertIn("F", MARKETS)
+        self.assertEqual(MARKETS["F"].currency, "CNY")
+        self.assertIn("510300", self.world.series)
+        self.assertIn("110022", self.world.series)
 
     def test_sim_detail_lists_every_trade_and_assets(self):
         card = next(row for row in self.world.snapshot()["sims"] if row.get("trade_n", 0) > 0)
@@ -241,6 +253,55 @@ class AnalystTest(unittest.TestCase):
         again.restore_state(load_user_state(7))
         codes = {row["c"] for row in again.snapshot()["watch"]}
         self.assertIn("600900", codes)
+
+    def test_portfolio_buy_sell_pnl_and_curve(self):
+        from backend import portfolio as portfolio_lib
+
+        fills = [
+            portfolio_lib.normalize_fill(
+                {"side": "buy", "code": "510300", "name": "沪深300ETF", "market": "F", "date": "2026-01-05", "price": 4.0, "qty": 1000, "fee": 5},
+                fill_id="b1",
+            ),
+            portfolio_lib.normalize_fill(
+                {"side": "buy", "code": "510300", "name": "沪深300ETF", "market": "F", "date": "2026-02-05", "price": 4.2, "qty": 500, "fee": 3},
+                fill_id="b2",
+            ),
+            portfolio_lib.normalize_fill(
+                {"side": "sell", "code": "510300", "name": "沪深300ETF", "market": "F", "date": "2026-03-05", "price": 4.5, "qty": 800, "fee": 4},
+                fill_id="s1",
+            ),
+        ]
+        positions, summary = portfolio_lib.positions_from_fills(fills, marks={"510300": 4.6})
+        self.assertEqual(len(positions), 1)
+        self.assertAlmostEqual(positions[0]["qty"], 700)
+        self.assertGreater(summary["realized"], 0)
+        self.assertAlmostEqual(summary["equity"], summary["cash"] + summary["market_value"], places=2)
+        with self.assertRaises(ValueError):
+            portfolio_lib.positions_from_fills(
+                fills
+                + [
+                    portfolio_lib.normalize_fill(
+                        {"side": "sell", "code": "510300", "name": "x", "market": "F", "date": "2026-04-01", "price": 4.6, "qty": 9999, "fee": 0},
+                        fill_id="bad",
+                    )
+                ]
+            )
+        self.world.add_portfolio_fill(
+            {"side": "buy", "code": "600519", "date": "2026-06-02", "price": 1400, "qty": 100, "fee": 5}
+        )
+        self.world.add_portfolio_fill(
+            {"side": "sell", "code": "600519", "date": "2026-07-02", "price": 1500, "qty": 100, "fee": 5}
+        )
+        view = self.world.portfolio_view()
+        self.assertGreaterEqual(view["summary"]["fill_n"], 2)
+        self.assertGreater(view["summary"]["realized"], 0)
+        self.assertTrue(view["curve"]["dates"])
+        self.assertEqual(len(view["curve"]["dates"]), len(view["curve"]["equity"]))
+        exported = self.world.export_state()
+        self.assertTrue(exported["portfolio_fills"])
+        clone = World(datetime(2026, 12, 15, 12, 39, tzinfo=ZoneInfo("Asia/Shanghai")))
+        clone.restore_state(exported)
+        self.assertEqual(len(clone.portfolio_fills), len(self.world.portfolio_fills))
 
 
 class ApiTest(unittest.TestCase):
@@ -405,6 +466,57 @@ class ApiTest(unittest.TestCase):
         self.assertTrue(exported.text.startswith("date,code,name,side"))
         cleared = self.client.post("/api/inbox/read")
         self.assertEqual(cleared.json()["unread"], 0)
+
+    def test_portfolio_api_persists_per_user(self):
+        from fastapi.testclient import TestClient
+
+        from backend.app import app
+
+        boot = self.client.get("/api/bootstrap")
+        self.assertEqual(boot.status_code, 200)
+        self.assertIn("portfolio", boot.json())
+        bought = self.client.post(
+            "/api/portfolio/fill",
+            json={
+                "side": "buy",
+                "code": "510300",
+                "name": "沪深300ETF",
+                "market": "F",
+                "date": "2026-06-03",
+                "price": 4.2,
+                "qty": 1000,
+                "fee": 5,
+            },
+        )
+        self.assertEqual(bought.status_code, 200, bought.text)
+        port = bought.json()["portfolio"]
+        self.assertEqual(port["summary"]["position_n"], 1)
+        self.assertEqual(port["positions"][0]["c"], "510300")
+        sold = self.client.post(
+            "/api/portfolio/fill",
+            json={
+                "side": "sell",
+                "code": "510300",
+                "market": "F",
+                "date": "2026-07-03",
+                "price": 4.5,
+                "qty": 400,
+                "fee": 3,
+            },
+        )
+        self.assertEqual(sold.status_code, 200, sold.text)
+        self.assertAlmostEqual(sold.json()["portfolio"]["positions"][0]["qty"], 600)
+        marked = self.client.post("/api/portfolio/mark", json={"code": "510300", "price": 4.8})
+        self.assertEqual(marked.status_code, 200)
+        self.assertAlmostEqual(marked.json()["portfolio"]["positions"][0]["mark"], 4.8)
+        fill_id = sold.json()["portfolio"]["fills"][0]["id"]
+        other = TestClient(app)
+        self.assertEqual(other.post("/api/auth/register", json={"username": "portb", "password": "secret12"}).status_code, 200)
+        other_port = other.get("/api/bootstrap").json()["portfolio"]
+        self.assertEqual(other_port["summary"]["fill_n"], 0)
+        deleted = self.client.delete(f"/api/portfolio/fill/{fill_id}")
+        self.assertEqual(deleted.status_code, 200)
+        self.assertGreaterEqual(deleted.json()["portfolio"]["summary"]["fill_n"], 1)
 
 
 if __name__ == "__main__":

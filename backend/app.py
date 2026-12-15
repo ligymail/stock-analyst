@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from backend.auth import COOKIE, SESSION_SECONDS, authenticate, close_session, open_session, register_user, user_from_token
-from backend.markets import cost_params
+from backend.markets import MARKETS, cost_params
 from backend.service import World
 from backend.store import has_user_state, list_user_ids, load_state, load_user_state, save_user_state
 
@@ -43,6 +43,8 @@ def _tick_all_ledgers() -> int:
             engine.inbox = book["inbox"]
             engine.sims = book["sims"]
             engine.models = book.get("models") or []
+            engine.portfolio_fills = book.get("portfolio_fills") or []
+            engine.portfolio_marks = book.get("portfolio_marks") or {}
             changed = engine.tick_sims()
             if changed:
                 save_user_state(user_id, engine.export_state())
@@ -66,6 +68,8 @@ def _tick_all_ledgers() -> int:
                 "inbox": engine.inbox,
                 "sims": engine.sims,
                 "models": engine.models,
+                "portfolio_fills": engine.portfolio_fills,
+                "portfolio_marks": engine.portfolio_marks,
             }
     return total
 
@@ -122,6 +126,8 @@ def bind_user(user_id: int) -> None:
             "inbox": engine.inbox,
             "sims": engine.sims,
             "models": engine.models,
+            "portfolio_fills": engine.portfolio_fills,
+            "portfolio_marks": engine.portfolio_marks,
         }
         _books[user_id] = book
     else:
@@ -130,6 +136,8 @@ def bind_user(user_id: int) -> None:
         engine.inbox = book["inbox"]
         engine.sims = book["sims"]
         engine.models = book.setdefault("models", [])
+        engine.portfolio_fills = book.setdefault("portfolio_fills", [])
+        engine.portfolio_marks = book.setdefault("portfolio_marks", {})
 
 
 def require_user(request: Request) -> Iterator[dict]:
@@ -148,10 +156,24 @@ def require_user(request: Request) -> Iterator[dict]:
 api = APIRouter(dependencies=[Depends(require_user)])
 
 
+def _sync_book(user_id: int) -> None:
+    engine = world()
+    _books[user_id] = {
+        "watch": engine.watch,
+        "notifications": engine.notifications,
+        "inbox": engine.inbox,
+        "sims": engine.sims,
+        "models": engine.models,
+        "portfolio_fills": engine.portfolio_fills,
+        "portfolio_marks": engine.portfolio_marks,
+    }
+
+
 def _commit(request: Request, market: str = "A") -> dict:
     user = request.state.user
     save_user_state(user["id"], world().export_state())
-    if market not in ("A", "HK", "US"):
+    _sync_book(user["id"])
+    if market not in MARKETS:
         market = "A"
     snap = world().snapshot(market)
     snap["user"] = {"name": user["username"]}
@@ -181,6 +203,23 @@ def _code(value: str) -> str:
 class WatchIn(BaseModel):
     code: str
     group: str = "观察池"
+
+
+class PortfolioFillIn(BaseModel):
+    side: str
+    code: str
+    name: str = ""
+    market: str = "A"
+    date: str
+    price: float
+    qty: float
+    fee: float = 0.0
+    note: str = ""
+
+
+class PortfolioMarkIn(BaseModel):
+    code: str
+    price: float
 
 
 class AnalyzeIn(BaseModel):
@@ -266,7 +305,7 @@ def me(request: Request):
 
 @api.get("/api/bootstrap")
 def bootstrap(request: Request, market: str = "A"):
-    if market not in ("A", "HK", "US"):
+    if market not in MARKETS:
         market = "A"
     snap = world().snapshot(market)
     snap["user"] = {"name": request.state.user["username"]}
@@ -286,6 +325,35 @@ def add_watch(body: WatchIn, request: Request):
 @api.delete("/api/watch/{code}")
 def remove_watch(code: str, request: Request):
     world().remove_watch(_code(code))
+    return _commit(request)
+
+
+@api.post("/api/portfolio/fill")
+def add_portfolio_fill(body: PortfolioFillIn, request: Request):
+    try:
+        fill = world().add_portfolio_fill(body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    snap = _commit(request)
+    snap["fill"] = fill
+    return snap
+
+
+@api.delete("/api/portfolio/fill/{fill_id}")
+def remove_portfolio_fill(fill_id: str, request: Request):
+    try:
+        world().remove_portfolio_fill(fill_id.strip()[:24])
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc) if str(exc) else "无法删除该成交") from None
+    return _commit(request)
+
+
+@api.post("/api/portfolio/mark")
+def set_portfolio_mark(body: PortfolioMarkIn, request: Request):
+    try:
+        world().set_portfolio_mark(_code(body.code), float(body.price))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     return _commit(request)
 
 
@@ -376,7 +444,7 @@ def load_quant_model(request: Request):
 
 @api.post("/api/sim")
 def create_sim(body: SimIn, request: Request):
-    if body.market not in ("A", "HK", "US"):
+    if body.market not in MARKETS:
         raise HTTPException(status_code=400, detail="市场或版本不正确")
     try:
         world().version(body.version)
@@ -459,7 +527,7 @@ def refresh_screen(request: Request):
 
 @api.get("/api/report")
 def report(market: str = "A", version: str = "v3"):
-    if market not in ("A", "HK", "US"):
+    if market not in MARKETS:
         raise HTTPException(status_code=400, detail="市场或版本不正确")
     try:
         world().version(version)
@@ -492,7 +560,7 @@ def export_watch():
 
 @api.get("/api/export/trades.csv")
 def export_trades(market: str = "A"):
-    if market not in ("A", "HK", "US"):
+    if market not in MARKETS:
         market = "A"
     body = world().trades_csv(market)
     return Response(content=body, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=trades.csv"})
