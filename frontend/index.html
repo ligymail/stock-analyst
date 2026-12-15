@@ -214,6 +214,23 @@ table.tb td.reason-cell{white-space:normal;height:auto;min-width:240px;max-width
 .composer input{width:100%;height:32px;border:1px solid var(--line);border-radius:7px;padding:0 10px;font-family:var(--sans);font-size:12.5px;color:var(--ink);background:#fff;box-sizing:border-box}
 .composer .acts{display:flex;gap:6px;margin-top:8px}
 .composer .hint{font-size:11px;color:var(--muted);margin-top:6px;line-height:1.45}
+.sheetmask{position:fixed;inset:0;z-index:90;background:rgba(40,30,20,.38);display:grid;place-items:end center;padding:12px;box-sizing:border-box}
+.sheet{width:min(420px,100%);background:#fff;border:1px solid var(--line);border-radius:14px 14px 12px 12px;box-shadow:0 18px 48px rgba(40,30,20,.18);padding:14px 14px 12px;max-height:min(78vh,560px);overflow:auto}
+.sheet .ttl{font-size:15px;font-weight:600;color:var(--ink);margin:0 0 4px}
+.sheet .sub{font-size:12px;color:var(--muted);margin:0 0 12px;line-height:1.45}
+.sheet .glab{font-size:11.5px;color:var(--muted);margin:0 0 7px}
+.sheet .glist{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:12px}
+.sheet .glist button{border:1px solid var(--line);background:#fbfaf7;border-radius:8px;padding:7px 11px;font-family:var(--sans);font-size:12.5px;color:var(--body);cursor:pointer}
+.sheet .glist button.on{background:var(--primary);border-color:var(--primary);color:#fff;font-weight:600}
+.sheet input{width:100%;height:34px;border:1px solid var(--line);border-radius:8px;padding:0 10px;font-family:var(--sans);font-size:13px;color:var(--ink);background:#fbfaf7;box-sizing:border-box;outline:none}
+.sheet input:focus{border-color:var(--primary-2);background:#fff;box-shadow:0 0 0 3px rgba(142,43,47,.10)}
+.sheet .acts{display:flex;gap:8px;margin-top:12px}
+.sheet .acts .btn{flex:1;min-height:38px;justify-content:center}
+.sheet .err{font-size:12px;color:var(--up);margin-top:8px;min-height:16px}
+@media (min-width:720px){
+  .sheetmask{place-items:center}
+  .sheet{border-radius:12px}
+}
 .quote{display:grid;grid-template-columns:230px minmax(0,1fr) 296px;gap:12px;align-items:start}
 .tabsrow{display:flex;gap:2px;padding:8px 11px 0}
 .tabsrow button{border:0;background:transparent;padding:5px 9px;font-size:12px;color:var(--muted);cursor:pointer;border-radius:6px 6px 0 0;font-family:var(--sans)}
@@ -457,6 +474,7 @@ svg text.axb{font-family:var(--sans);font-size:10px;fill:#a6a29a}
     <div class="view" id="view"></div>
   </div>
 </div>
+<div id="watchPickHost"></div>
 <script>
 /* ============ icons ============ */
 var ICON = {
@@ -586,7 +604,12 @@ document.getElementById('nav').addEventListener('click',function(e){
   render();
 });
 var view=document.getElementById('view');
-function render(){ view.innerHTML=VIEW[cur](); afterRender(cur); }
+function render(){
+  view.innerHTML=VIEW[cur]();
+  var host=document.getElementById('watchPickHost');
+  if(host) host.innerHTML=watchPickHTML();
+  afterRender(cur);
+}
 </script>
 <script>
 /* ================= mock data (示意数据，非真实行情) ================= */
@@ -851,6 +874,7 @@ function viewQuote(){
 var watchGroup='全部', watchSel=0, watchMarketFilter='ALL';
 var WATCH_GROUPS=['策略 A','策略 B','观察池','长期看好','港股主线','美股核心'];
 var watchComposer=null; // null | 'group' | 'add'
+var watchPick=null; // null | {code, name, group, err}
 function allWatchGroups(){
   var groups=['全部'], seen={'全部':1};
   WATCH_GROUPS.forEach(function(g){ if(g&&!seen[g]){ seen[g]=1; groups.push(g); }});
@@ -858,9 +882,53 @@ function allWatchGroups(){
   if(watchGroup&&watchGroup!=='全部'&&!seen[watchGroup]) groups.push(watchGroup);
   return groups;
 }
+function pickableWatchGroups(){
+  return allWatchGroups().filter(function(g){ return g && g!=='全部'; });
+}
 function rememberWatchGroup(name){
   if(!name||name==='全部') return;
   if(WATCH_GROUPS.indexOf(name)<0) WATCH_GROUPS.push(name);
+}
+function defaultWatchGroup(){
+  return watchGroup && watchGroup!=='全部' ? watchGroup : '观察池';
+}
+function openWatchPick(code, name){
+  var c=String(code||'').trim().toUpperCase();
+  if(!c) return;
+  var nm=name||'';
+  var curGroup='';
+  if(!nm){
+    (window.SYMBOLS||[]).forEach(function(s){ if(s.c===c) nm=s.n; });
+  }
+  (WATCH||[]).forEach(function(w){
+    if(w.c===c){ nm=w.n||nm; curGroup=w.g||''; }
+  });
+  watchPick={code:c, name:nm||c, group:curGroup||defaultWatchGroup(), err:''};
+  render();
+}
+function closeWatchPick(){
+  watchPick=null;
+  render();
+}
+function watchPickHTML(){
+  if(!watchPick) return '';
+  var groups=pickableWatchGroups();
+  if(groups.indexOf(watchPick.group)<0) groups=groups.concat([watchPick.group]);
+  var label=String(watchPick.name||watchPick.code).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  var code=String(watchPick.code).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  return '<div class="sheetmask" data-watch-pick-mask="1"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="watchPickTitle">'+
+    '<div class="ttl" id="watchPickTitle">加入自选</div>'+
+    '<p class="sub"><b style="color:var(--ink)">'+code+'</b> · '+label+' · 选择要加入的分组后保存</p>'+
+    '<div class="glab">现有分组</div>'+
+    '<div class="glist">'+groups.map(function(g){
+      var safe=String(g).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+      return '<button type="button" data-watch-pick-g="'+safe+'" class="'+(watchPick.group===g?'on':'')+'">'+safe+'</button>';
+    }).join('')+'</div>'+
+    '<div class="glab">或新建分组</div>'+
+    '<input id="watchPickNew" maxlength="20" placeholder="输入新分组名，如 长期看好" value=""/>'+
+    '<div class="err" id="watchPickErr">'+(watchPick.err?String(watchPick.err).replace(/&/g,'&amp;').replace(/</g,'&lt;'):'')+'</div>'+
+    '<div class="acts"><button class="btn" type="button" data-watch-pick-cancel="1">取消</button>'+
+    '<button class="btn pri" type="button" data-watch-pick-save="1">保存到自选</button></div></div></div>';
 }
 function viewWatch(){
   var groups=allWatchGroups();
@@ -1886,6 +1954,50 @@ function afterRender(p){
   }
   if(!document.__dgBound){document.__dgBound=true;
   document.addEventListener('click',function(e){
+    var wmask=e.target.closest('[data-watch-pick-mask]');
+    if(wmask && e.target===wmask){closeWatchPick();return;}
+    var wpc=e.target.closest('[data-watch-pick-cancel]');
+    if(wpc){closeWatchPick();return;}
+    var wpg=e.target.closest('[data-watch-pick-g]');
+    if(wpg && watchPick){
+      watchPick.group=wpg.getAttribute('data-watch-pick-g')||'观察池';
+      watchPick.err='';
+      render();
+      var np2=document.getElementById('watchPickNew');
+      if(np2) np2.value='';
+      return;
+    }
+    var wps=e.target.closest('[data-watch-pick-save]');
+    if(wps && watchPick){
+      var npin=document.getElementById('watchPickNew');
+      var typedNew=npin?String(npin.value||'').replace(/[<>&]/g,'').trim().slice(0,20):'';
+      var group=typedNew||watchPick.group||'观察池';
+      if(!group){
+        watchPick.err='请选择或输入分组';
+        render();
+        return;
+      }
+      var code=watchPick.code;
+      rememberWatchGroup(group);
+      watchGroup=group;
+      watchPick=null;
+      if(typeof postJSON==='function'){
+        postJSON('/api/watch',{code:code,group:group}).then(function(){
+          return reloadSnap();
+        }).catch(function(){
+          watchPick={code:code,name:code,group:group,err:'保存失败，请重试'};
+          render();
+        });
+      }else{
+        render();
+      }
+      return;
+    }
+    var wopen=e.target.closest('[data-watch]');
+    if(wopen){
+      openWatchPick(wopen.getAttribute('data-watch'));
+      return;
+    }
     var mk=e.target.closest('[data-mk]');
     if(mk){mkt=mk.getAttribute('data-mk');syncMkt();render();return;}
     var go=e.target.closest('[data-gotosim]');
@@ -1989,7 +2101,15 @@ function afterRender(p){
     var rb=e.target.closest('#runBt');
     if(rb){return;}
   });
+  document.addEventListener('input',function(e){
+    if(!e.target||e.target.id!=='watchPickNew'||!watchPick) return;
+    var typed=String(e.target.value||'').trim();
+    Array.prototype.forEach.call(document.querySelectorAll('.sheet .glist button'),function(btn){
+      btn.classList.toggle('on', !typed && btn.getAttribute('data-watch-pick-g')===watchPick.group);
+    });
+  });
   document.addEventListener('keydown',function(e){
+    if(e.key==='Escape' && watchPick){ closeWatchPick(); return; }
     if(e.key!=='Enter') return;
     if(e.target&&e.target.id==='watchGroupInput'){
       var btn=document.querySelector('[data-watch-group-save]');
@@ -1998,6 +2118,10 @@ function afterRender(p){
     if(e.target&&e.target.id==='watchAddInput'){
       var addBtn=document.querySelector('[data-watch-add-save]');
       if(addBtn) addBtn.click();
+    }
+    if(e.target&&e.target.id==='watchPickNew'){
+      var saveBtn=document.querySelector('[data-watch-pick-save]');
+      if(saveBtn) saveBtn.click();
     }
   });
   }

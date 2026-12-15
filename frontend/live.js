@@ -487,16 +487,12 @@ function bootAnalyst() {
     }
     var stop = e.target.closest("[data-simstop]");
     if (stop) { postJSON("/api/sim/" + stop.getAttribute("data-simstop") + "/stop").then(reloadSnap).catch(function () {}); return; }
-    // 新建分组 / 添加自选改由页内 composer 处理（不使用 window.prompt，嵌入预览里会被拦截）
+    // 新建分组 / 添加自选 / 分组选择弹层改由页内 UI 处理（不使用 window.prompt）
     if (e.target.closest("[data-watch-newgroup]") || e.target.closest("[data-watch-add]") ||
         e.target.closest("[data-watch-group-save]") || e.target.closest("[data-watch-add-save]") ||
-        e.target.closest("[data-watch-composer-cancel]")) {
-      return;
-    }
-    var watch = e.target.closest("[data-watch]");
-    if (watch) {
-      var g = watchGroup && watchGroup !== "全部" ? watchGroup : "观察池";
-      postJSON("/api/watch", { code: watch.getAttribute("data-watch"), group: g }).then(reloadSnap).catch(function () {});
+        e.target.closest("[data-watch-composer-cancel]") || e.target.closest("[data-watch]") ||
+        e.target.closest("[data-watch-pick-mask]") || e.target.closest("[data-watch-pick-g]") ||
+        e.target.closest("[data-watch-pick-save]") || e.target.closest("[data-watch-pick-cancel]")) {
       return;
     }
     var an = e.target.closest("[data-analyze]");
