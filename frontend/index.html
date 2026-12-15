@@ -361,14 +361,10 @@ svg text.axb{font-family:var(--sans);font-size:10px;fill:#a6a29a}
     position:sticky;top:0;height:auto;min-height:52px;z-index:50;
     display:grid;
     grid-template-columns:minmax(0,1fr) auto;
-    grid-template-areas:
-      "search search"
-      "mkt actions";
+    grid-template-areas:"search actions";
     gap:8px 10px;padding:9px 12px;align-items:center;
   }
   .topbar .search{grid-area:search;width:auto;max-width:none;flex:unset;order:unset}
-  .topbar .mkt{grid-area:mkt;justify-self:start;min-width:0}
-  .topbar .mkt .mseg button{padding:5px 9px}
   .topbar .tb-actions{grid-area:actions;justify-self:end;margin-left:0;gap:8px}
   .topbar .tb-spacer,
   .topbar .tb-chip,
@@ -451,9 +447,6 @@ svg text.axb{font-family:var(--sans);font-size:10px;fill:#a6a29a}
         <input id="qsearch" placeholder="搜索代码或名称，如 600519 / 贵州茅台" autocomplete="off" />
         <div id="qdrop" style="display:none;position:absolute;z-index:20;top:36px;left:0;right:0;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(40,30,20,.08);max-height:280px;overflow:auto"></div>
         <kbd>⌘K</kbd>
-      </div>
-      <div class="mkt" id="mktSwitch">
-        <span class="mseg"><button data-mk="A">A 股</button><button data-mk="HK">港股</button><button data-mk="US">美股</button></span>
       </div>
       <div class="tb-spacer"></div>
       <div class="tb-chip" id="healthChip"><span class="dot"></span><b>2026-12-11</b> 已更新 · 17:02 同步</div>
