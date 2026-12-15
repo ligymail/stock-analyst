@@ -568,8 +568,6 @@ var PAGES=[
 var cur='home';
 document.getElementById('nav').innerHTML=(function(){var out='',last='';PAGES.forEach(function(p){if(p.g!==last){out+='<div class="navgrp">'+p.g+'</div>';last=p.g;}out+='<div class="it'+(p.id===cur?' on':'')+'" data-page="'+p.id+'">'+ico(p.icon,15)+'<span>'+p.name+'</span></div>';});return out;})();
 function syncMkt(){
-  Array.prototype.forEach.call(document.querySelectorAll('#mktSwitch .mseg button'),function(x){
-    x.classList.toggle('on',x.getAttribute('data-mk')===mkt);});
   var sub=document.getElementById('brandSub'), cal=document.getElementById('railCal'), tz=document.getElementById('railTZ');
   if(sub)sub.textContent=M().label+' · 日线研究工作台';
   if(cal)cal.textContent='前复权 · 日线 · '+M().cur;
