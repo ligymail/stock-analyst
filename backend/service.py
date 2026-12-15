@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import time
@@ -20,7 +21,6 @@ from backend.engines import (
     walk_forward,
 )
 from backend.markets import MARKETS, resolve_trading_day
-from backend.store import load_state
 from backend.universe import SYMBOLS, build_universe, last_signal_ok
 
 PROMPT_VERSION = "v1.3"
@@ -151,9 +151,7 @@ class World:
         self.filters = self._seed_filters()
         self.screen_runs: dict[str, dict] = {}
         self.refresh_screens()
-        saved = load_state()
-        if saved:
-            self.restore_state(saved)
+        self.template = copy.deepcopy(self.export_state())
 
     def _sample_end(self) -> date:
         days = []

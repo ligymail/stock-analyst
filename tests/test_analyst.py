@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime
@@ -16,7 +17,7 @@ from backend.engines import Broker, Frame, _fill_pending, _sellable, rank_candid
 from backend.indicators import cross_up, rsi, sma, volume_ratio
 from backend.markets import MARKETS, resolve_trading_day, trade_cost
 from backend.service import World, content_hash
-from backend.store import load_state, save_state
+from backend.store import load_user_state, save_user_state
 from backend.universe import Symbol, hfq_closes, qfq_closes
 
 
@@ -184,9 +185,10 @@ class AnalystTest(unittest.TestCase):
 
     def test_watch_survives_a_new_world(self):
         self.world.add_watch("600900", "持久化")
-        save_state(self.world.export_state())
-        self.assertIn("600900", load_state()["watch"])
+        save_user_state(7, self.world.export_state())
+        self.assertIn("600900", load_user_state(7)["watch"])
         again = World(datetime(2026, 12, 15, 12, 39, tzinfo=ZoneInfo("Asia/Shanghai")))
+        again.restore_state(load_user_state(7))
         codes = {row["c"] for row in again.snapshot()["watch"]}
         self.assertIn("600900", codes)
 
@@ -203,6 +205,49 @@ class ApiTest(unittest.TestCase):
 
         reset_world()
         cls.client = TestClient(app)
+        created = cls.client.post("/api/auth/register", json={"username": "tester", "password": "secret12"})
+        if created.status_code != 200:
+            raise AssertionError(created.text)
+
+    def test_register_login_and_separate_ledgers(self):
+        from fastapi.testclient import TestClient
+
+        from backend.app import app
+
+        anon = TestClient(app)
+        self.assertEqual(anon.get("/api/bootstrap").status_code, 401)
+        self.assertIsNone(anon.get("/api/auth/me").json()["user"])
+        short = anon.post("/api/auth/register", json={"username": "ab", "password": "short"})
+        self.assertEqual(short.status_code, 400)
+        taken = anon.post("/api/auth/register", json={"username": "Tester", "password": "secret12"})
+        self.assertEqual(taken.status_code, 409)
+        bad = anon.post("/api/auth/login", json={"username": "nobody", "password": "secret12"})
+        self.assertEqual(bad.status_code, 401)
+        self.assertEqual(bad.json()["detail"], "用户名或密码不正确")
+        logged = anon.post("/api/auth/login", json={"username": "tester", "password": "secret12"})
+        self.assertEqual(logged.status_code, 200)
+        self.assertEqual(logged.json()["user"]["name"], "tester")
+        self.assertNotIn("secret12", logged.text)
+        with sqlite3.connect(os.environ["ANALYST_DB"]) as conn:
+            stored = conn.execute("SELECT password_hash FROM users").fetchall()
+            tokens = [row[0] for row in conn.execute("SELECT token_hash FROM sessions")]
+        self.assertTrue(stored)
+        self.assertTrue(all("secret12" not in row[0] for row in stored))
+        cookie = anon.cookies.get("analyst_session")
+        self.assertTrue(cookie)
+        self.assertTrue(all(cookie not in token for token in tokens))
+        anon.post("/api/auth/logout")
+        self.assertEqual(anon.get("/api/bootstrap").status_code, 401)
+
+        alpha = TestClient(app)
+        beta = TestClient(app)
+        self.assertEqual(alpha.post("/api/auth/register", json={"username": "alpha01", "password": "secret12"}).status_code, 200)
+        self.assertEqual(beta.post("/api/auth/register", json={"username": "beta01", "password": "secret12"}).status_code, 200)
+        added = alpha.post("/api/watch", json={"code": "600900", "group": "甲"})
+        self.assertEqual(added.status_code, 200)
+        beta_watch = beta.get("/api/bootstrap").json()["watch"]
+        self.assertFalse(any(row["c"] == "600900" for row in beta_watch))
+        self.assertTrue(any(row["c"] == "600900" for row in alpha.get("/api/bootstrap").json()["watch"]))
 
     def test_watch_notify_quote_report_and_export(self):
         added = self.client.post("/api/watch", json={"code": "600900", "group": "测试"})

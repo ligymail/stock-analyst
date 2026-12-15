@@ -61,7 +61,23 @@ body{margin:0;font-family:var(--sans);font-size:13px;line-height:1.5;color:var(-
 .iconbtn:hover{background:#f3f0e8}
 .iconbtn svg{width:15px;height:15px}
 .badge{position:absolute;top:-4px;right:-4px;min-width:15px;height:15px;border-radius:8px;background:var(--up);color:#fff;font-size:9.5px;font-family:var(--mono);display:grid;place-items:center;padding:0 3px;border:2px solid #fff}
-.avatar{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,#A23337,#6B1F23);color:#fff;display:grid;place-items:center;font-size:11px;font-weight:600}
+.avatar{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,#A23337,#6B1F23);color:#fff;display:grid;place-items:center;font-size:11px;font-weight:600;border:0;cursor:pointer;font-family:var(--sans)}
+.userbox{position:relative}
+.usermenu{display:none;position:absolute;right:0;top:38px;width:168px;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(40,30,20,.08);z-index:30;padding:6px}
+.usermenu.on{display:block}
+.usermenu .who{padding:6px 8px 8px;font-size:12.5px;color:var(--ink);font-weight:600;border-bottom:1px solid var(--line-2);margin-bottom:4px;overflow:hidden;text-overflow:ellipsis}
+.usermenu button{width:100%;text-align:left;border:0;background:transparent;font-family:var(--sans);font-size:12.5px;padding:6px 8px;border-radius:6px;cursor:pointer;color:var(--body)}
+.usermenu button:hover{background:#f7f5f0}
+.authgate{position:fixed;inset:0;z-index:80;background:var(--bg);display:none;place-items:center;padding:24px}
+.authgate.show{display:grid}
+.authcard{width:min(400px,100%);background:#fff;border:1px solid var(--line);border-radius:12px;padding:22px 22px 18px;box-shadow:0 16px 40px rgba(94,27,32,.08)}
+.authcard h1{margin:0;font-size:18px;color:var(--ink);font-weight:600;letter-spacing:-.01em}
+.authcard .sub{margin:4px 0 14px;color:var(--muted);font-size:12px}
+.authcard label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px}
+.authcard input{width:100%;height:36px;border:1px solid var(--line);border-radius:8px;padding:0 10px;font-family:var(--sans);font-size:13px;background:#fbfaf7;color:var(--ink);outline:none}
+.authcard input:focus{border-color:var(--primary-2);background:#fff;box-shadow:0 0 0 3px rgba(142,43,47,.10)}
+.authcard .go{width:100%;justify-content:center;height:36px;margin-top:14px}
+.autherr{min-height:18px;margin-top:8px;color:var(--up);font-size:12px}
 
 /* ---------- layout ---------- */
 .view{flex:1;overflow:auto;padding:14px 16px 20px}
@@ -350,6 +366,22 @@ svg text.axb{font-family:var(--sans);font-size:10px;fill:#a6a29a}
 </style>
 </head>
 <body>
+<div class="authgate show" id="authGate">
+  <form class="authcard" id="authForm">
+    <h1>股票分析</h1>
+    <div class="sub">日线研究工作台。先注册或登录，再看自己的自选和模拟盘。</div>
+    <div class="pill" id="authMode">
+      <button type="button" data-authmode="login" class="on">登录</button>
+      <button type="button" data-authmode="register">注册</button>
+    </div>
+    <label for="authUser">用户名</label>
+    <input id="authUser" name="username" autocomplete="username" maxlength="32" placeholder="2 到 32 位字母、数字或汉字" />
+    <label for="authPass">密码</label>
+    <input id="authPass" name="password" type="password" autocomplete="current-password" maxlength="128" placeholder="至少 8 位" />
+    <div class="autherr" id="authErr"></div>
+    <button class="btn pri go" id="authSubmit" type="submit">登录</button>
+  </form>
+</div>
 <div class="app">
   <aside class="rail">
     <div class="brand">
@@ -381,7 +413,13 @@ svg text.axb{font-family:var(--sans);font-size:10px;fill:#a6a29a}
       <div class="tb-chip hide-sm" id="phaseNote" style="border-color:transparent;background:#f1efe9"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 8v4l2.5 2.5"/><circle cx="12" cy="12" r="9"/></svg><span id="phaseText">非交易日，展示 T−1 收盘</span></div>
       <div class="iconbtn" title="刷新"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg></div>
       <div class="iconbtn" title="站内通知"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge">3</span></div>
-      <div class="avatar">李</div>
+      <div class="userbox">
+        <button class="avatar" id="userBtn" type="button" title="账户"> </button>
+        <div class="usermenu" id="userMenu">
+          <div class="who" id="userName"></div>
+          <button type="button" id="logoutBtn">退出登录</button>
+        </div>
+      </div>
     </header>
     <div class="view" id="view"></div>
   </div>
@@ -1839,7 +1877,68 @@ function afterRender(p){
 }
 </script>
 <script src="/live.js"></script>
-<script>bootAnalyst();</script>
+<script>
+(function () {
+  var mode = "login";
+  var form = document.getElementById("authForm");
+  var err = document.getElementById("authErr");
+  var submit = document.getElementById("authSubmit");
+  var pass = document.getElementById("authPass");
+  function setUser(name) {
+    document.getElementById("userBtn").textContent = name.slice(0, 1);
+    document.getElementById("userName").textContent = name;
+  }
+  function enter(name) {
+    setUser(name);
+    document.getElementById("authGate").classList.remove("show");
+    if (!window.__booted) { window.__booted = true; bootAnalyst(); }
+  }
+  document.getElementById("authMode").addEventListener("click", function (e) {
+    var btn = e.target.closest("[data-authmode]");
+    if (!btn) return;
+    mode = btn.getAttribute("data-authmode");
+    Array.prototype.forEach.call(document.querySelectorAll("#authMode button"), function (x) {
+      x.classList.toggle("on", x === btn);
+    });
+    submit.textContent = mode === "register" ? "注册并进入" : "登录";
+    pass.setAttribute("autocomplete", mode === "register" ? "new-password" : "current-password");
+    err.textContent = "";
+  });
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    err.textContent = "";
+    submit.disabled = true;
+    fetch(mode === "register" ? "/api/auth/register" : "/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: document.getElementById("authUser").value,
+        password: pass.value
+      })
+    }).then(function (r) { return r.json().then(function (data) { return { ok: r.ok, data: data }; }); })
+      .then(function (res) {
+        submit.disabled = false;
+        if (!res.ok) { err.textContent = (res.data && res.data.detail) || "没有完成"; return; }
+        pass.value = "";
+        enter(res.data.user.name);
+      })
+      .catch(function () { submit.disabled = false; err.textContent = "网络没有连上"; });
+  });
+  document.getElementById("userBtn").addEventListener("click", function (e) {
+    e.stopPropagation();
+    document.getElementById("userMenu").classList.toggle("on");
+  });
+  document.addEventListener("click", function () {
+    document.getElementById("userMenu").classList.remove("on");
+  });
+  document.getElementById("logoutBtn").addEventListener("click", function () {
+    fetch("/api/auth/logout", { method: "POST" }).finally(function () { location.reload(); });
+  });
+  fetch("/api/auth/me").then(function (r) { return r.json(); }).then(function (data) {
+    if (data.user && data.user.name) enter(data.user.name);
+  }).catch(function () {});
+})();
+</script>
 <!--PAGES2-->
 
 

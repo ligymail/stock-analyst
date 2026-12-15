@@ -11,7 +11,7 @@ python3 -m pip install -r requirements.txt
 python3 -m uvicorn backend.app:app --host 127.0.0.1 --port 8000
 ```
 
-浏览器打开 `http://127.0.0.1:8000`。自选、通知和模拟盘写在 `data/analyst.db`（可用 `ANALYST_DB` 换路径），重启后还在。行情样本每次按种子重算，不进库。
+浏览器打开 `http://127.0.0.1:8000`，用用户名和密码注册或登录。自选、通知和模拟盘按账号写在 `data/analyst.db`（可用 `ANALYST_DB` 换路径），重启后还在。密码只存摘要。行情样本每次按种子重算，不进库。
 
 ## 测试
 

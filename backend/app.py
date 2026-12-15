@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import copy
 import re
+import threading
+from collections.abc import Iterator
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from backend.auth import COOKIE, SESSION_SECONDS, authenticate, close_session, open_session, register_user, user_from_token
 from backend.service import World
-from backend.store import save_state
+from backend.store import has_user_state, load_state, load_user_state, save_user_state
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / "frontend"
@@ -18,6 +22,8 @@ CODE = re.compile(r"^[A-Z0-9.]{1,12}$")
 
 app = FastAPI(title="股票分析家")
 _world: World | None = None
+_books: dict[int, dict] = {}
+_user_lock = threading.Lock()
 
 
 def world() -> World:
@@ -30,13 +36,71 @@ def world() -> World:
 def reset_world() -> None:
     global _world
     _world = None
+    _books.clear()
 
 
-def _commit(market: str = "A") -> dict:
-    save_state(world().export_state())
+def bind_user(user_id: int) -> None:
+    """把当前账号的账本换到进程里的研究引擎上。调用方要持有 _user_lock。"""
+    book = _books.get(user_id)
+    engine = world()
+    if book is None:
+        state = load_user_state(user_id)
+        if state is None:
+            legacy = load_state() if not has_user_state() else None
+            state = legacy if legacy is not None else copy.deepcopy(engine.template)
+            save_user_state(user_id, state)
+        engine.restore_state(state)
+        book = {
+            "watch": engine.watch,
+            "notifications": engine.notifications,
+            "inbox": engine.inbox,
+            "sims": engine.sims,
+        }
+        _books[user_id] = book
+    else:
+        engine.watch = book["watch"]
+        engine.notifications = book["notifications"]
+        engine.inbox = book["inbox"]
+        engine.sims = book["sims"]
+
+
+def require_user(request: Request) -> Iterator[dict]:
+    user = user_from_token(request.cookies.get(COOKIE))
+    if user is None:
+        raise HTTPException(status_code=401, detail="请先登录")
+    _user_lock.acquire()
+    try:
+        bind_user(user["id"])
+        request.state.user = user
+        yield user
+    finally:
+        _user_lock.release()
+
+
+api = APIRouter(dependencies=[Depends(require_user)])
+
+
+def _commit(request: Request, market: str = "A") -> dict:
+    user = request.state.user
+    save_user_state(user["id"], world().export_state())
     if market not in ("A", "HK", "US"):
         market = "A"
-    return world().snapshot(market)
+    snap = world().snapshot(market)
+    snap["user"] = {"name": user["username"]}
+    return snap
+
+
+def _set_session(response: Response, user: dict) -> dict:
+    token = open_session(user["id"])
+    response.set_cookie(
+        COOKIE,
+        token,
+        max_age=SESSION_SECONDS,
+        httponly=True,
+        samesite="lax",
+        path="/",
+    )
+    return {"user": {"name": user["username"]}}
 
 
 def _code(value: str) -> str:
@@ -72,30 +136,70 @@ def live_js():
     return FileResponse(FRONTEND / "live.js", media_type="text/javascript")
 
 
-@app.get("/api/bootstrap")
-def bootstrap(market: str = "A"):
+class AuthIn(BaseModel):
+    username: str = ""
+    password: str = ""
+
+
+@app.post("/api/auth/register")
+def register(body: AuthIn, response: Response):
+    try:
+        user = register_user(body.username, body.password)
+    except ValueError as exc:
+        status = 409 if "已经注册" in str(exc) else 400
+        raise HTTPException(status_code=status, detail=str(exc)) from None
+    return _set_session(response, user)
+
+
+@app.post("/api/auth/login")
+def login(body: AuthIn, response: Response):
+    user = authenticate(body.username, body.password)
+    if user is None:
+        raise HTTPException(status_code=401, detail="用户名或密码不正确")
+    return _set_session(response, user)
+
+
+@app.post("/api/auth/logout")
+def logout(request: Request, response: Response):
+    close_session(request.cookies.get(COOKIE))
+    response.delete_cookie(COOKIE, path="/")
+    return {"ok": True}
+
+
+@app.get("/api/auth/me")
+def me(request: Request):
+    user = user_from_token(request.cookies.get(COOKIE))
+    if user is None:
+        return {"user": None}
+    return {"user": {"name": user["username"]}}
+
+
+@api.get("/api/bootstrap")
+def bootstrap(request: Request, market: str = "A"):
     if market not in ("A", "HK", "US"):
         market = "A"
-    return world().snapshot(market)
+    snap = world().snapshot(market)
+    snap["user"] = {"name": request.state.user["username"]}
+    return snap
 
 
-@app.post("/api/watch")
-def add_watch(body: WatchIn):
+@api.post("/api/watch")
+def add_watch(body: WatchIn, request: Request):
     code = _code(body.code)
     try:
         world().add_watch(code, body.group[:20])
     except KeyError:
         raise HTTPException(status_code=404, detail="样本中没有这只股票") from None
-    return _commit()
+    return _commit(request)
 
 
-@app.delete("/api/watch/{code}")
-def remove_watch(code: str):
+@api.delete("/api/watch/{code}")
+def remove_watch(code: str, request: Request):
     world().remove_watch(_code(code))
-    return _commit()
+    return _commit(request)
 
 
-@app.post("/api/analyze")
+@api.post("/api/analyze")
 def analyze(body: AnalyzeIn):
     code = _code(body.code)
     if code not in world().symbols:
@@ -103,8 +207,8 @@ def analyze(body: AnalyzeIn):
     return world().analyze(code)
 
 
-@app.post("/api/notify/{nid}/rearm")
-def rearm(nid: str):
+@api.post("/api/notify/{nid}/rearm")
+def rearm(nid: str, request: Request):
     if not re.match(r"^n[0-9]+$", nid):
         raise HTTPException(status_code=400, detail="通知编号不正确")
     try:
@@ -113,22 +217,22 @@ def rearm(nid: str):
         raise HTTPException(status_code=404, detail="没有这条通知") from None
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
-    return _commit()
+    return _commit(request)
 
 
-@app.post("/api/notify/{nid}/pause")
-def pause_notify(nid: str):
+@api.post("/api/notify/{nid}/pause")
+def pause_notify(nid: str, request: Request):
     if not re.match(r"^n[0-9]+$", nid):
         raise HTTPException(status_code=400, detail="通知编号不正确")
     try:
         world().set_notify_status(nid, "pause")
     except StopIteration:
         raise HTTPException(status_code=404, detail="没有这条通知") from None
-    return _commit()
+    return _commit(request)
 
 
-@app.post("/api/sim")
-def create_sim(body: SimIn):
+@api.post("/api/sim")
+def create_sim(body: SimIn, request: Request):
     if body.market not in ("A", "HK", "US") or body.version not in ("v1", "v2", "v3"):
         raise HTTPException(status_code=400, detail="市场或版本不正确")
     name = re.sub(r"[<>&]", "", body.name).strip() or "未命名"
@@ -136,11 +240,11 @@ def create_sim(body: SimIn):
         world().create_sim(name, body.version, float(body.initial), body.market)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
-    return _commit(body.market)
+    return _commit(request, body.market)
 
 
-@app.post("/api/sim/{sid}/{action}")
-def sim_action(sid: str, action: str):
+@api.post("/api/sim/{sid}/{action}")
+def sim_action(sid: str, action: str, request: Request):
     if action not in ("pause", "resume", "stop") or not re.match(r"^sim-[0-9]+$", sid):
         raise HTTPException(status_code=400, detail="操作不正确")
     found = None
@@ -159,36 +263,38 @@ def sim_action(sid: str, action: str):
         found["status"] = "运行中"
     else:
         found["status"] = "已停止"
-    return _commit(found["market"])
+    return _commit(request, found["market"])
 
 
 class NotifyIn(BaseModel):
     code: str
 
 
-@app.post("/api/notify")
-def create_notify(body: NotifyIn):
+@api.post("/api/notify")
+def create_notify(body: NotifyIn, request: Request):
     code = _code(body.code)
     if code not in world().symbols:
         raise HTTPException(status_code=404, detail="样本中没有这只股票")
     world().add_notification(code)
-    return _commit(world().symbols[code].market)
+    return _commit(request, world().symbols[code].market)
 
 
-@app.post("/api/screen/refresh")
-def refresh_screen():
+@api.post("/api/screen/refresh")
+def refresh_screen(request: Request):
     world().refresh_screens()
-    return world().snapshot()
+    snap = world().snapshot()
+    snap["user"] = {"name": request.state.user["username"]}
+    return snap
 
 
-@app.get("/api/report")
+@api.get("/api/report")
 def report(market: str = "A", version: str = "v3"):
     if market not in ("A", "HK", "US") or version not in ("v1", "v2", "v3"):
         raise HTTPException(status_code=400, detail="市场或版本不正确")
     return world().report_view(market, version)
 
 
-@app.get("/api/quote/{code}")
+@api.get("/api/quote/{code}")
 def quote(code: str, adjust: str = "qfq"):
     code = _code(code)
     if code not in world().symbols:
@@ -198,21 +304,24 @@ def quote(code: str, adjust: str = "qfq"):
     return world().quote_bars(code, adjust)
 
 
-@app.post("/api/inbox/read")
-def read_inbox():
+@api.post("/api/inbox/read")
+def read_inbox(request: Request):
     world().mark_inbox_read()
-    return _commit()
+    return _commit(request)
 
 
-@app.get("/api/export/watch.csv")
+@api.get("/api/export/watch.csv")
 def export_watch():
     body = world().watch_csv()
     return Response(content=body, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=watch.csv"})
 
 
-@app.get("/api/export/trades.csv")
+@api.get("/api/export/trades.csv")
 def export_trades(market: str = "A"):
     if market not in ("A", "HK", "US"):
         market = "A"
     body = world().trades_csv(market)
     return Response(content=body, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=trades.csv"})
+
+
+app.include_router(api)

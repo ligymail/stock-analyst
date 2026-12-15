@@ -57,6 +57,12 @@ function applyLive(snap) {
   });
   var badge = document.querySelector(".badge");
   if (badge) badge.textContent = String(snap.unread || 0);
+  if (snap.user && snap.user.name) {
+    var btn = document.getElementById("userBtn");
+    var who = document.getElementById("userName");
+    if (btn) btn.textContent = snap.user.name.slice(0, 1);
+    if (who) who.textContent = snap.user.name;
+  }
 }
 
 function barsFor(code) {
@@ -300,15 +306,21 @@ function drawDrawdown(host, D) {
   host.innerHTML = o;
 }
 
+function asJSON(r) {
+  if (r.status === 401) { location.reload(); throw new Error("auth"); }
+  if (!r.ok) throw new Error("request failed");
+  return r.json();
+}
+
 function postJSON(url, body) {
   return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) })
-    .then(function (r) { if (!r.ok) throw new Error("request failed"); return r.json(); });
+    .then(asJSON);
 }
 
 function reloadSnap() {
   var page = cur, stock = quoteStock, tab = simTab, bt = btTab;
   return fetch("/api/bootstrap?market=" + encodeURIComponent(mkt))
-    .then(function (r) { return r.json(); })
+    .then(asJSON)
     .then(function (snap) {
       applyLive(snap);
       cur = page; quoteStock = stock; simTab = tab; btTab = bt;
@@ -384,7 +396,7 @@ function bootAnalyst() {
         var picked = currentQuoteCode();
         if (!picked) return;
         fetch("/api/quote/" + encodeURIComponent(picked) + "?adjust=raw")
-          .then(function (r) { return r.json(); })
+          .then(asJSON)
           .then(function (pack) { if (QUOTES[picked]) { QUOTES[picked].bars = pack.bars; render(); } })
           .catch(function () {});
       }, 0);
@@ -400,7 +412,7 @@ function bootAnalyst() {
     var off = e.target.closest("[data-unwatch]");
     if (off) {
       fetch("/api/watch/" + encodeURIComponent(off.getAttribute("data-unwatch")), { method: "DELETE" })
-        .then(function (r) { return r.json(); })
+        .then(asJSON)
         .then(function (snap) { applyLive(snap); syncMkt(); render(); })
         .catch(function () {});
       return;
@@ -416,7 +428,7 @@ function bootAnalyst() {
       window.ADJ = mode;
       if (!code) { render(); return; }
       fetch("/api/quote/" + encodeURIComponent(code) + "?adjust=" + mode)
-        .then(function (r) { return r.json(); })
+        .then(asJSON)
         .then(function (pack) { if (QUOTES[code]) QUOTES[code].bars = pack.bars; render(); })
         .catch(function () {});
       return;
@@ -426,7 +438,7 @@ function bootAnalyst() {
       var ver = VERSIONS[parseInt(verBtn.getAttribute("data-v"), 10)];
       if (!ver) return;
       fetch("/api/report?market=" + encodeURIComponent(mkt) + "&version=" + ver.v)
-        .then(function (r) { return r.json(); })
+        .then(asJSON)
         .then(function (view) { applyReport(view); render(); })
         .catch(function () {});
       return;
@@ -436,7 +448,7 @@ function bootAnalyst() {
       var chosen = VERSIONS[btVer] || VERSIONS[0];
       run.disabled = true;
       fetch("/api/report?market=" + encodeURIComponent(mkt) + "&version=" + (chosen ? chosen.v : "v3"))
-        .then(function (r) { return r.json(); })
+        .then(asJSON)
         .then(function (view) { applyReport(view); btTab = "report"; run.disabled = false; render(); })
         .catch(function () { run.disabled = false; });
       return;
@@ -477,14 +489,15 @@ function bootAnalyst() {
     }
   });
   fetch("/api/bootstrap?market=" + encodeURIComponent(mkt))
-    .then(function (r) { if (!r.ok) throw new Error("bootstrap"); return r.json(); })
+    .then(asJSON)
     .then(function (snap) {
       applyLive(snap);
       syncMkt();
       render();
       document.body.setAttribute("data-ready", "1");
     })
-    .catch(function () {
+    .catch(function (err) {
+      if (err && err.message === "auth") return;
       syncMkt();
       render();
       document.body.setAttribute("data-ready", "1");
