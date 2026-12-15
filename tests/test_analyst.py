@@ -330,6 +330,59 @@ class ApiTest(unittest.TestCase):
         mine = [row["v"] for row in self.client.get("/api/bootstrap").json()["versions"]]
         self.assertIn(version, mine)
 
+    def test_quant_production_model_loads_and_runs(self):
+        from backend.modelfile import compile_model
+        from backend.quant_model import find_quant_root, quant_production_model, quant_status
+
+        status = self.client.get("/api/models/quant")
+        self.assertEqual(status.status_code, 200)
+        self.assertTrue(status.json()["model_file"])
+        self.assertEqual(find_quant_root() is not None, status.json()["found"])
+
+        raw = quant_production_model()
+        compiled = compile_model(raw)
+        self.assertEqual(compiled["hold"], 20)
+        self.assertEqual(compiled["stop"], 0)
+        self.assertEqual(compiled["take"], 0)
+        self.assertEqual(compiled["max_names"], 10)
+        self.assertEqual(compiled["price_max"], 10.0)
+        self.assertFalse(compiled["exit_cross"])
+        self.assertEqual(compiled["rank"], "rsi_asc")
+        self.assertEqual(compiled["initial"], 10000)
+
+        loaded = self.client.post("/api/models/quant")
+        self.assertEqual(loaded.status_code, 200, loaded.text)
+        version = loaded.json()["imported"]
+        self.assertTrue(version.startswith("m"))
+        self.assertEqual(loaded.json()["imported_name"], "quant LGB Top10")
+        self.assertIn(version, [row["v"] for row in loaded.json()["versions"]])
+        self.assertEqual(self.client.post("/api/models/quant").json()["imported"], version)
+
+        report = self.client.get("/api/report", params={"market": "A", "version": version})
+        self.assertEqual(report.status_code, 200, report.text)
+        body = report.json()
+        self.assertEqual(body["version"], version)
+        self.assertIn("无止损", str(body["rules"]))
+        self.assertIn("无止盈", str(body["rules"]))
+        self.assertRegex(body["ann"], r"[+\-−]?\d")
+        self.assertIn("笔", body["n"])
+
+        started = self.client.post(
+            "/api/sim",
+            json={
+                "name": "quant LGB Top10",
+                "version": version,
+                "initial": 10000,
+                "market": "A",
+                "commission": 0.00025,
+                "stamp_sell": 0.0005,
+                "slippage": 0.0005,
+            },
+        )
+        self.assertEqual(started.status_code, 200, started.text)
+        self.assertTrue(any(sim["v"] == version for sim in started.json()["sims"]))
+        self.assertIsInstance(quant_status(), dict)
+
     def test_watch_notify_quote_report_and_export(self):
         added = self.client.post("/api/watch", json={"code": "600900", "group": "测试"})
         self.assertEqual(added.status_code, 200)

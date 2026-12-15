@@ -13,6 +13,8 @@ python3 -m uvicorn backend.app:app --host 127.0.0.1 --port 8000
 
 浏览器打开 `http://127.0.0.1:8000`，用用户名和密码注册或登录。自选、通知、模拟盘和导入的模型按账号写在 `data/analyst.db`（可用 `ANALYST_DB` 换路径），重启后还在。密码只存摘要。行情样本每次按种子重算，不进库。回测和模拟盘可以导入 JSON 策略模型；页面上可以下载示例文件。模型只描述指标规则，不执行代码。
 
+首个量化模型来自私有仓库 [ligymail/quant](https://github.com/ligymail/quant) 的最终盈利方案（Top10 ≤10 元、持有 20 日、无止损止盈、MA5 过滤）。回测页 / 模拟盘页点「加载 quant 模型」，或 `POST /api/models/quant`。仓库若未附带 LightGBM 权重，工作台跑规则层近似（不执行 quant 代码）；可用 `QUANT_ROOT` 指向本地 clone。
+
 ## 测试
 
 ```bash

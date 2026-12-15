@@ -36,6 +36,12 @@ SYMBOLS: tuple[Symbol, ...] = (
     Symbol("600036", "招商银行", "A", "银行", 35.77, "oversold", 0.040, 0.0020, "策略 A", "", 100, sentiment=55, watch=True),
     Symbol("600900", "长江电力", "A", "公用", 28.40, "oversold", 0.038, 0.0022, "策略 B", "", 100, sentiment=61, watch=False),
     Symbol("000001", "平安银行", "A", "银行", 11.42, "oversold", 0.034, 0.0020, "观察池", "", 100, sentiment=48, watch=False),
+    # 低价样本：供 quant Top10≤10 元规则在本地样本上产生成交
+    Symbol("601398", "工商银行", "A", "银行", 5.62, "oversold", 0.036, 0.0020, "策略 B", "", 100, sentiment=52, watch=False),
+    Symbol("601288", "农业银行", "A", "银行", 4.48, "oversold", 0.038, 0.0022, "策略 B", "", 100, sentiment=50, watch=False),
+    Symbol("600016", "民生银行", "A", "银行", 3.96, "drift", group="观察池", sentiment=41, watch=False),
+    Symbol("601988", "中国银行", "A", "银行", 4.72, "drift", group="观察池", sentiment=39, watch=False),
+    Symbol("000166", "申万宏源", "A", "券商", 4.35, "oversold", 0.040, 0.0020, "观察池", "", 100, sentiment=45, watch=False),
     Symbol("300750", "宁德时代", "A", "电池", 196.80, "breakout", group="策略 A", note="突破", sentiment=74, watch=True),
     Symbol("688111", "金山办公", "A", "软件", 262.40, "breakout", group="策略 B", note="强势", lot=100, sentiment=74, watch=True),
     Symbol("601318", "中国平安", "A", "保险", 48.62, "drift", group="观察池", note="观察", sentiment=44, watch=True),

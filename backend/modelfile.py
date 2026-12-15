@@ -39,23 +39,40 @@ def compile_model(raw: dict) -> dict:
     if not isinstance(raw, dict):
         raise ValueError("模型文件应该是一个 JSON 对象")
     entry = _entry(raw.get("entry"))
+    stop = _optional_fraction(raw.get("stop", 0.08), "止损", 0.0, 0.5)
+    take = _optional_fraction(raw.get("take", 0.20), "止盈", 0.0, 2.0)
     rules = {
         "entry": entry,
-        "stop": _fraction(raw.get("stop", 0.08), "止损", 0.01, 0.5),
-        "take": _fraction(raw.get("take", 0.20), "止盈", 0.01, 2.0),
+        "stop": stop,
+        "take": take,
         "hold": _whole(raw.get("hold", 20), "持有天数", 1, 120),
-        "max_names": _whole(raw.get("max_names", 5), "持仓只数", 1, 5),
+        "max_names": _whole(raw.get("max_names", 5), "持仓只数", 1, 10),
         "max_weight": _fraction(raw.get("max_weight", 0.20), "单票仓位", 0.05, 1.0),
         "loss_freeze": _freeze(raw.get("loss_freeze", [3, 10])),
         "volume_cap": _fraction(raw.get("volume_cap", 0.10), "成交量上限", 0.01, 1.0),
-        "note": _text(raw.get("note"), 80) or _note(entry),
+        "note": _text(raw.get("note"), 120) or _note(entry),
+        "exit_cross": bool(raw.get("exit_cross", True)),
+        "rank": _rank(raw.get("rank")),
+        "price_min": _optional_price(raw.get("price_min")),
+        "price_max": _optional_price(raw.get("price_max")),
     }
+    if rules["price_min"] is not None and rules["price_max"] is not None and rules["price_min"] > rules["price_max"]:
+        raise ValueError("最低价不能高于最高价")
     digest = _hash(rules)
     rules["version"] = "m" + digest
     rules["hash"] = digest
     rules["name"] = _text(raw.get("name"), 40) or "导入模型"
     rules["market"] = "A"
-    rules["initial"] = 1_000_000
+    rules["initial"] = _whole(raw.get("initial", 1_000_000), "初始资金", 1_000, 100_000_000)
+    source = _text(raw.get("source"), 40)
+    if source:
+        rules["source"] = source
+    source_ref = _text(raw.get("source_ref"), 80)
+    if source_ref:
+        rules["source_ref"] = source_ref
+    source_path = _text(raw.get("source_path"), 200)
+    if source_path:
+        rules["source_path"] = source_path
     when = raw.get("imported_at")
     if isinstance(when, str) and when.strip():
         rules["imported_at"] = when.strip()[:32]
@@ -142,6 +159,27 @@ def _fraction(value, label: str, low: float, high: float) -> float:
     if not low <= number <= high:
         raise ValueError(f"{label}要在 {low:g} 到 {high:g} 之间")
     return number
+
+
+def _optional_fraction(value, label: str, low: float, high: float) -> float:
+    """0 表示关闭（无止损 / 无止盈），与 quant 持有到期口径一致。"""
+    if value is None:
+        return 0.0
+    return _fraction(value, label, low, high)
+
+
+def _optional_price(value) -> float | None:
+    if value is None or value == "":
+        return None
+    return _fraction(value, "价格过滤", 0.01, 10000.0)
+
+
+def _rank(value) -> str:
+    if value in (None, "", "none"):
+        return "none"
+    if value not in ("none", "rsi_asc", "rsi_desc"):
+        raise ValueError("排序方式只接受 none / rsi_asc / rsi_desc")
+    return str(value)
 
 
 def _freeze(value) -> list[int]:

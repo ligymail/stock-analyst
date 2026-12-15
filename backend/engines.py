@@ -28,6 +28,7 @@ class Frame:
     hist: list[float | None]
     vr: list[float | None]
     by_date: dict[str, int]
+    raw_close: list[float] = field(default_factory=list)
 
 
 def make_frame(series: BarSeries, mode: str, ma_windows: tuple[int, ...] = (3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 60), rsi_windows: tuple[int, ...] = (6, 12, 14, 24)) -> Frame:
@@ -47,6 +48,7 @@ def make_frame(series: BarSeries, mode: str, ma_windows: tuple[int, ...] = (3, 4
         hist=hist,
         vr=volume_ratio(series.volume, 5),
         by_date={d: i for i, d in enumerate(series.dates)},
+        raw_close=list(series.raw_close),
     )
 
 
@@ -194,6 +196,25 @@ def _lot_shares(target_cash: float, price: float, lot: int) -> int:
     return int(target_cash / price / lot) * lot
 
 
+def _rank_signal_candidates(candidates: list[tuple], mode: str) -> list[tuple]:
+    """候选排序。rsi_asc 用于 quant 规则层在无 LGB 权重时的近似 Top-N。"""
+    if mode in ("none", "", None):
+        return sorted(candidates, key=lambda item: item[0][0].text)
+
+    def rsi_key(item: tuple) -> tuple:
+        _hits, code, frame, loc, _symbol = item
+        value = frame.rsi.get(6, [None] * (loc + 1))[loc]
+        if value is None:
+            value = frame.rsi.get(14, [None] * (loc + 1))[loc]
+        score = 999.0 if value is None else float(value)
+        return (score, code)
+
+    ordered = sorted(candidates, key=rsi_key)
+    if mode == "rsi_desc":
+        ordered.reverse()
+    return ordered
+
+
 def run_backtest(
     frames: dict[str, Frame],
     symbols: dict[str, Symbol],
@@ -336,19 +357,23 @@ def _resting_exits(broker, frames, symbols, strategy, dates, i):
         loc = _loc(frame, dt)
         if loc is None or frame.volume[loc] <= 0:
             continue
-        stop_px = pos.entry_px * (1 - strategy["stop"])
-        take_px = pos.entry_px * (1 + strategy["take"])
+        stop = float(strategy.get("stop") or 0)
+        take = float(strategy.get("take") or 0)
         opened, high, low = frame.open[loc], frame.high[loc], frame.low[loc]
         exit_px = None
         reason = ""
-        if opened <= stop_px:
-            exit_px, reason = opened, "止损"
-        elif low <= stop_px:
-            exit_px, reason = stop_px, "止损"
-        elif opened >= take_px:
-            exit_px, reason = opened, "止盈"
-        elif high >= take_px:
-            exit_px, reason = take_px, "止盈"
+        if stop > 0:
+            stop_px = pos.entry_px * (1 - stop)
+            if opened <= stop_px:
+                exit_px, reason = opened, "止损"
+            elif low <= stop_px:
+                exit_px, reason = stop_px, "止损"
+        if exit_px is None and take > 0:
+            take_px = pos.entry_px * (1 + take)
+            if opened >= take_px:
+                exit_px, reason = opened, "止盈"
+            elif high >= take_px:
+                exit_px, reason = take_px, "止盈"
         if exit_px is None:
             continue
         symbol = symbols[code]
@@ -379,7 +404,8 @@ def _signals(broker, frames, symbols, strategy, dates, i) -> list[dict]:
     nxt = dates[i + 1]
     orders: list[dict] = []
     market = strategy["market"]
-    # 出场：到期或死叉，下一开盘卖
+    # 出场：到期；可选均线死叉（quant 持有到期模型关闭死叉）
+    allow_cross_exit = bool(strategy.get("exit_cross", True))
     for code, pos in broker.positions.items():
         if not _sellable(market, pos.entry_i, i + 1):
             continue
@@ -390,12 +416,14 @@ def _signals(broker, frames, symbols, strategy, dates, i) -> list[dict]:
         reason = None
         if i - pos.entry_i >= strategy["hold"]:
             reason = "到期"
-        elif cross_down(frame.ma[5], frame.ma[10], loc):
+        elif allow_cross_exit and cross_down(frame.ma[5], frame.ma[10], loc):
             reason = "死叉"
         if reason:
             orders.append({"code": code, "side": "sell", "shares": pos.shares, "reason": reason, "est_px": frame.close[loc]})
     frozen = i <= broker.freeze_until
     candidates = []
+    price_min = strategy.get("price_min")
+    price_max = strategy.get("price_max")
     for code, frame in frames.items():
         symbol = symbols[code]
         if symbol.st or symbol.market != market:
@@ -405,11 +433,16 @@ def _signals(broker, frames, symbols, strategy, dates, i) -> list[dict]:
         loc = _loc(frame, dt)
         if loc is None or loc < 60:
             continue
+        px_check = frame.raw_close[loc] if frame.raw_close else frame.close[loc]
+        if price_min is not None and px_check < float(price_min):
+            continue
+        if price_max is not None and px_check > float(price_max):
+            continue
         hits = evaluate(frame, loc, strategy["entry"], symbol.sentiment)
         if not hits:
             continue
         candidates.append((hits, code, frame, loc, symbol))
-    candidates.sort(key=lambda item: item[0][0].text)
+    candidates = _rank_signal_candidates(candidates, strategy.get("rank") or "none")
     slots = 0 if frozen else strategy["max_names"] - len(broker.positions)
     block = "连亏冻结，跳过开仓" if frozen else "超出持仓上限"
     equity = broker.equity[-1] if broker.equity else strategy["initial"]

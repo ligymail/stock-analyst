@@ -1,0 +1,23 @@
+{
+  "_comment": "ligymail/quant 最终盈利方案的可执行规则层。仓库无 LightGBM 权重时，用不跑代码的指标规则近似横截面排序（MA5 上行 + 收盘在均线上方，价格 1~10 元，RSI 升序取 Top10）。",
+  "name": "quant LGB Top10",
+  "note": "来自 ligymail/quant：Top10≤10元 · 持有20日无止损止盈 · MA5 过滤 · 成本约0.25%",
+  "source": "ligymail/quant",
+  "source_ref": "docs/PROFITABLE_MODEL.md + trading.py",
+  "entry": [
+    {"id": "above_ma", "n": 5},
+    {"id": "ma_up", "n": 5}
+  ],
+  "stop": 0,
+  "take": 0,
+  "hold": 20,
+  "max_names": 10,
+  "max_weight": 0.1,
+  "loss_freeze": [3, 10],
+  "volume_cap": 0.1,
+  "price_min": 1.0,
+  "price_max": 10.0,
+  "exit_cross": false,
+  "rank": "rsi_asc",
+  "initial": 10000
+}

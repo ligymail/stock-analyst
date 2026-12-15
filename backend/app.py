@@ -326,6 +326,38 @@ def model_example():
     return example_model()
 
 
+@api.get("/api/models/quant")
+def quant_model_status():
+    from backend.quant_model import quant_production_model, quant_status
+
+    status = quant_status()
+    try:
+        status["preview"] = {
+            "name": quant_production_model().get("name"),
+            "note": quant_production_model().get("note"),
+            "source": quant_production_model().get("source"),
+        }
+    except Exception as exc:  # noqa: BLE001
+        status["preview_error"] = str(exc)
+    return status
+
+
+@api.post("/api/models/quant")
+def load_quant_model(request: Request):
+    """加载 ligymail/quant 首个生产模型（规则层）并写入当前账号。"""
+    try:
+        model, status = world().load_quant_model()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    snap = _commit(request)
+    snap["imported"] = model["version"]
+    snap["imported_name"] = model["name"]
+    snap["quant"] = status
+    return snap
+
+
 @api.post("/api/sim")
 def create_sim(body: SimIn, request: Request):
     if body.market not in ("A", "HK", "US"):

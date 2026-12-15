@@ -219,6 +219,14 @@ class World:
         self.models.append(strategy)
         return strategy
 
+    def load_quant_model(self) -> tuple[dict, dict]:
+        """加载 ligymail/quant 首个生产模型规则层，并返回 (strategy, status)。"""
+        from backend.quant_model import quant_production_model, quant_status
+
+        status = quant_status()
+        strategy = self.import_model(quant_production_model())
+        return strategy, status
+
     def _dates(self, market: str) -> list[str]:
         as_of = self.health[market].get("screen_date")
         frames = [f for c, f in self.qfq.items() if self.symbols[c].market == market and not self.symbols[c].st]
@@ -856,9 +864,21 @@ class World:
 
     def _rules(self, strategy: dict) -> list[dict]:
         entry = " ".join(self._cond_text(strategy["entry"]).split(" 且 "))
+        stop = float(strategy.get("stop") or 0)
+        take = float(strategy.get("take") or 0)
+        exits = []
+        exits.append(["无止损" if stop <= 0 else f"止损 −{stop*100:.0f}%", "t"])
+        exits.append(["无止盈" if take <= 0 else f"止盈 +{take*100:.0f}%", "t"])
+        exits.append([f"持有 {strategy['hold']} 交易日", "t"])
+        if strategy.get("exit_cross") is False:
+            exits.append(["关闭均线死叉出场", "t"])
+        if strategy.get("price_max") is not None:
+            lo = strategy.get("price_min")
+            hi = strategy.get("price_max")
+            exits.append([f"价格 {lo:g}~{hi:g} 元" if lo is not None else f"价格 ≤{hi:g} 元", "t"])
         return [
             {"k": "入场", "n": "与筛选器同源", "items": [[self._cond_text([c]), "p"] for c in strategy["entry"]]},
-            {"k": "出场", "n": "止盈 / 止损 / 时间", "items": [[f"止损 −{strategy['stop']*100:.0f}%", "t"], [f"止盈 +{strategy['take']*100:.0f}%", "t"], [f"持有 {strategy['hold']} 交易日", "t"]]},
+            {"k": "出场", "n": "止盈 / 止损 / 时间", "items": exits},
             {"k": "持仓", "n": "按市场规则", "items": [[f"单票 ≤ {strategy['max_weight']*100:.0f}%", "t"], [f"最多 {strategy['max_names']} 只", "t"]]},
             {"k": "风控", "n": "连亏冻结", "items": [[f"连亏 {strategy['loss_freeze'][0]} 次冻结 {strategy['loss_freeze'][1]} 日", "t"]]},
             {"k": "成本", "n": "策略层", "items": [["佣金 + 印花税（按市场）", "t"], ["滑点 5 bps", "t"]]},

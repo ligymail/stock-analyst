@@ -473,6 +473,52 @@ function bootAnalyst() {
       }).catch(function () {});
       return;
     }
+    var quant = e.target.closest("[data-quant]");
+    if (quant) {
+      importMode = quant.getAttribute("data-quant") || "backtest";
+      fetch("/api/models/quant", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+        .then(function (r) {
+          return r.json().then(function (data) { return { ok: r.ok, status: r.status, data: data }; });
+        })
+        .then(function (res) {
+          if (res.status === 401) { location.reload(); return; }
+          if (!res.ok) {
+            var detail = res.data && res.data.detail;
+            showModelError(typeof detail === "string" ? detail : "quant 模型没有加载");
+            return;
+          }
+          window.MODEL_ERR = "";
+          applyLive(res.data);
+          var id = res.data.imported;
+          VERSIONS.forEach(function (v, i) { if (v.v === id) btVer = i; });
+          if (importMode === "sim") {
+            postJSON("/api/sim", {
+              name: res.data.imported_name || "quant LGB Top10",
+              version: id,
+              initial: 10000,
+              market: "A",
+              commission: 0.00025,
+              stamp_sell: 0.0005,
+              slippage: 0.0005
+            })
+              .then(function () { cur = "sim"; simTab = "list"; syncNav(); return reloadSnap(); })
+              .catch(function () { showModelError("模拟盘没有启动"); });
+            return;
+          }
+          fetch("/api/report?market=A&version=" + encodeURIComponent(id))
+            .then(asJSON)
+            .then(function (view) {
+              applyReport(view);
+              cur = "backtest";
+              btTab = "report";
+              syncNav();
+              render();
+            })
+            .catch(function () { showModelError("回测没有跑完"); });
+        })
+        .catch(function () { showModelError("quant 模型没有加载"); });
+      return;
+    }
     if ((e.target.closest("[data-wi]") || e.target.closest("[data-jump]")) && window.ADJ === "raw") {
       setTimeout(function () {
         var picked = currentQuoteCode();
