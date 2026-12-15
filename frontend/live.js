@@ -129,23 +129,34 @@ function installCharts() {
   var prevEq = eqChart;
   eqChart = function (host) {
     var R = window.REPORT;
-    if (!R || !R.equity || R.equity.length < 2) { prevEq(host); return; }
-    drawLines(host, R.equity, R.bench_equity, R.dates, 196, false);
+    if (window.KLine && window.KLine.available && window.KLine.available() && R && R.equity && R.equity.length >= 2) {
+      window.KLine.renderEquity(host, R.equity, R.bench_equity, R.dates, { height: 196, mode: "pct" });
+      return;
+    }
+    prevEq(host);
   };
   var prevDd = ddChart;
   ddChart = function (host) {
     var R = window.REPORT;
-    if (!R || !R.equity || R.equity.length < 2) { prevDd(host); return; }
-    var peak = R.equity[0], D = R.equity.map(function (v) { if (v > peak) peak = v; return (v / peak - 1) * 100; });
-    drawDrawdown(host, D);
+    if (window.KLine && window.KLine.available && window.KLine.available() && R && R.equity && R.equity.length >= 2) {
+      var peak = R.equity[0];
+      var D = R.equity.map(function (v) { if (v > peak) peak = v; return (v / peak - 1) * 100; });
+      window.KLine.renderDrawdown(host, D, R.dates, { height: 120 });
+      return;
+    }
+    prevDd(host);
   };
   var prevSim = simChart;
   simChart = function (host) {
     var s = SIMS[simSel];
-    if (!s || !s.equity || s.equity.length < 2) { prevSim(host, s && s.da, s && s.de); return; }
-    var sim = s.equity.map(function (v) { return v / 100; });
-    var bench = (s.bench || []).map(function (v) { return v / 100; });
-    drawLines(host, sim, bench.length === sim.length ? bench : sim, null, 176, true);
+    if (window.KLine && window.KLine.available && window.KLine.available() && s && s.equity && s.equity.length >= 2) {
+      var sim = s.equity.map(function (v) { return v / 100; });
+      var bench = (s.bench || []).map(function (v) { return v / 100; });
+      var dates = s.dates || null;
+      window.KLine.renderEquity(host, sim, bench.length === sim.length ? bench : null, dates, { height: 176, mode: "nav" });
+      return;
+    }
+    prevSim(host, s && s.da, s && s.de);
   };
 }
 

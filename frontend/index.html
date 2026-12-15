@@ -297,6 +297,7 @@ svg text.axb{font-family:var(--sans);font-size:10px;fill:#a6a29a}
 .wc{background:#fbfaf7;border:1px solid var(--line);border-radius:9px;padding:9px 11px}
 .wc .c{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
 .wc .n{font-size:13px;color:var(--ink);font-weight:600;margin:1px 0 3px}
+.wc .px{font-family:var(--mono);font-size:15px;font-weight:600;color:var(--ink);letter-spacing:-.02em;margin:2px 0 4px}
 .bulk{display:flex;align-items:center;gap:10px;padding:8px 13px;background:#fbfaf7;border-top:1px solid var(--line);font-size:12px;color:var(--body)}
 .bt{display:grid;grid-template-columns:232px minmax(0,1fr) 262px;gap:12px;align-items:start}
 .bt2{display:grid;grid-template-columns:254px minmax(0,1fr);gap:12px;align-items:start}
@@ -963,23 +964,26 @@ function viewWatch(){
     '<div class="chead" style="margin-top:2px"><span class="t" style="font-size:12px">导入 / 导出</span></div>'+
     '<div style="padding:0 12px 12px;display:flex;gap:6px"><button class="btn sm" style="flex:1" data-export="watch">导出 CSV</button></div></div>';
   var cards='<div class="wcard" style="margin-bottom:12px">'+rows.slice(0,4).map(function(w){
-    return '<div class="wc"><div class="c">'+rowSuffix(w)+' '+marketChip(w.m)+'</div><div class="n">'+w.n+'</div><div style="display:flex;justify-content:space-between;align-items:center">'+
-      chg(w.ch)+'<span class="mini">'+(MKT[w.m]?MKT[w.m].cur:'')+'</span></div>'+
+    return '<div class="wc"><div class="c">'+rowSuffix(w)+' '+marketChip(w.m)+'</div><div class="n">'+w.n+'</div>'+
+      '<div class="px">'+(w.p!=null&&w.p!==''?w.p:'—')+' <span class="mini" style="font-weight:500">'+(w.cur||(MKT[w.m]?MKT[w.m].cur:''))+'</span></div>'+
+      '<div style="display:flex;justify-content:space-between;align-items:center">'+
+      chg(w.ch)+'<span class="mini">现价</span></div>'+
       '<div class="esbar"><i style="width:'+(w.es==null?0:w.es)+'%;background:'+(w.es==null?'#c9c4b8':(w.es>=60?'#d0342c':(w.es>=40?'#b7791f':'#1f9d55')))+'"></i></div></div>';
   }).join('')+'</div>';
   var tb='<div class="card"><div class="chead"><span class="t">'+String(watchGroup).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')+'</span><span class="chip t">'+rows.length+' 只</span>'+
     '<div class="r"><button class="btn sm">'+ico('filter',12)+'排序：涨跌幅</button><button class="btn sm" data-watch-add="1">'+ico('plus',12)+'添加</button></div></div>'+
     '<div class="tbwrap"><table class="tb"><thead><tr><th style="width:34px"></th><th style="width:56px">市场</th><th style="width:74px">代码</th><th style="width:120px">名称</th>'+
-    '<th class="r" style="width:88px">涨跌幅</th><th style="width:110px">情绪分</th><th style="width:92px">最后更新</th><th style="width:96px">分组</th><th style="width:86px">备注</th><th>操作</th></tr></thead><tbody>'+
+    '<th class="r" style="width:88px">现价</th><th class="r" style="width:88px">涨跌幅</th><th style="width:110px">情绪分</th><th style="width:92px">最后更新</th><th style="width:96px">分组</th><th style="width:86px">备注</th><th>操作</th></tr></thead><tbody>'+
     (rows.length?rows.map(function(w,i){
       return '<tr'+(i===0&&watchSel?' class="sel"':'')+'><td><svg class="star'+(w.note?' on':'')+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3-5.8 3 1.1-6.5L2.6 9.8l6.5-.9z"/></svg></td>'+
       '<td>'+marketChip(w.m)+'</td>'+
-      '<td class="code">'+rowSuffix(w)+'</td><td class="nm">'+w.n+'</td><td class="r">'+chg(w.ch)+'</td>'+
+      '<td class="code">'+rowSuffix(w)+'</td><td class="nm">'+w.n+'</td>'+
+      '<td class="r num">'+(w.p!=null&&w.p!==''?w.p:'—')+'</td><td class="r">'+chg(w.ch)+'</td>'+
       '<td><div style="display:flex;align-items:center;gap:7px"><span class="num" style="width:22px">'+(w.es==null?'—':w.es)+'</span><div class="esbar" style="width:56px;margin:0"><i style="width:'+(w.es==null?0:w.es)+'%;background:'+(w.es==null?'#c9c4b8':(w.es>=60?'#d0342c':(w.es>=40?'#b7791f':'#1f9d55')))+'"></i></div></div></td>'+
       '<td class="mini num">'+(w.date||((window.HEALTH&&HEALTH[w.m]&&HEALTH[w.m].date)||'2026-12-11'))+'</td><td><span class="chip t">'+String(w.g||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')+'</span></td><td class="mini">'+(w.note||'—')+'</td>'+
       '<td><div class="rowact"><button class="btn sm" data-openstock="'+w.c+'">研究</button><button class="btn sm" data-unwatch="'+w.c+'">'+ico('trash',12)+'</button></div></td></tr>';
     }).join('')
-      :'<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:16px 0;font-size:12px">该分组暂无标的；可把 A 股、港股、美股加到同一分组</td></tr>')+
+      :'<tr><td colspan="11" style="text-align:center;color:var(--muted);padding:16px 0;font-size:12px">该分组暂无标的；可把 A 股、港股、美股加到同一分组</td></tr>')+
     '</tbody></table></div>'+
     '<div class="bulk"><span>已选 <b class="num">0</b> 只</span><button class="btn sm">批量分组</button><button class="btn sm">批量设为通知</button>'+
     '<button class="btn sm">批量移除</button><span style="margin-left:auto" class="mini">同一分组可混放 A / 港 / 美</span></div>'+
@@ -992,50 +996,20 @@ function viewWatch(){
 <script>
 /* ================= equity + drawdown charts ================= */
 function eqChart(host){
-  var w=host.clientWidth||620,h=196,L=46,Rp=52,T=12,PH=150;
-  var n=120, r=rnd(77), s=100, b=100, S=[],B=[];
-  for(var i=0;i<n;i++){
-    s*= 1+ (r()-0.45)*0.026 + 0.0011; b*= 1+ (r()-0.5)*0.018 + 0.0004;
-    S.push(s); B.push(b);
+  if(window.KLine&&window.KLine.available&&window.KLine.available()){
+    var mock=window.KLine.mockEquity(160);
+    window.KLine.renderEquity(host, mock.equity, mock.bench, mock.dates, {height:196, mode:'pct'});
+    return;
   }
-  var mx=Math.max.apply(null,S)*1.02, mn=Math.min.apply(null,S,B)*0.97;
-  var X=function(i){return L+i*(w-L-Rp)/(n-1);}, Y=function(v){return T+(mx-v)/(mx-mn)*PH;};
-  var o='<svg width="'+w+'" height="'+h+'" viewBox="0 0 '+w+' '+h+'">';
-  for(var g=0;g<=4;g++){var y=T+g*PH/4, val=mx-(mx-mn)*g/4;
-    o+='<line x1="'+L+'" y1="'+y+'" x2="'+(w-Rp)+'" y2="'+y+'" stroke="#f0ece2"/>';
-    o+='<text x="'+(w-Rp+6)+'" y="'+(y+3.5)+'" class="ax">'+(val-100).toFixed(0)+'%</text>';}
-  function area(arr,color,op){var d='M'+X(0)+' '+Y(arr[0]);for(var i=1;i<n;i++)d+='L'+X(i).toFixed(1)+' '+Y(arr[i]).toFixed(1);d+='L'+X(n-1)+' '+T+PH+'L'+X(0)+' '+T+PH+'Z';return '<path d="'+d+'" fill="'+color+'" opacity="'+op+'"/>';}
-  function line(arr,color,dash){var d='';for(var i=0;i<n;i++)d+=(i?'L':'M')+X(i).toFixed(1)+' '+Y(arr[i]).toFixed(1)+' ';return '<path d="'+d+'" fill="none" stroke="'+color+'" stroke-width="1.7" stroke-linejoin="round"'+(dash?' stroke-dasharray="4 3"':'')+'/>';}
-  o+=area(S,'#8E2B2F',0.09);
-  o+=line(B,'#9aa0a6',true);
-  o+=line(S,'#8E2B2F');
-  var px=X(78), py=Y(S[78]);
-  o+='<line x1="'+px+'" y1="'+py+'" x2="'+px+'" y2="'+(T+PH)+'" stroke="#8E2B2F" stroke-dasharray="3 3" opacity=".45"/>';
-  o+='<circle cx="'+px+'" cy="'+py+'" r="3.2" fill="#8E2B2F"/>';
-  o+='<text x="'+(px+7)+'" y="'+(py-5)+'" class="ax" fill="#8E2B2F">2026-08-14</text>';
-  for(var d2=0;d2<5;d2++){var xx=L+d2*(w-L-Rp)/4;o+='<text x="'+xx+'" y="'+(h-5)+'" class="ax" text-anchor="middle">2024-'+['01','04','07','10','12'][d2]+'</text>';}
-  o+='</svg>';
-  host.innerHTML=o;
+  host.innerHTML='<div class="empty" style="padding:24px 12px"><div class="t">图表组件未加载</div></div>';
 }
 function ddChart(host){
-  var w=host.clientWidth||620,h=104,L=46,Rp=52,T=10,PH=74,n=120,r=rnd(77),s=100,S=[];
-  for(var i=0;i<n;i++){s*=1+(r()-0.45)*0.026+0.0011;S.push(s);}
-  var peak=S[0],D=S.map(function(v){if(v>peak)peak=v;return (v/peak-1)*100;});
-  var mnv=Math.min.apply(null,D);
-  if(mnv<-0.2){var f2=8.7/(-mnv);D=D.map(function(v){return v*f2;});}
-  var mn=Math.min.apply(null,D)*1.18;
-  var X=function(i){return L+i*(w-L-Rp)/(n-1);},Y=function(v){return T+(v-mn)/(0-mn)*PH;};
-  var o='<svg width="'+w+'" height="'+h+'" viewBox="0 0 '+w+' '+h+'">';
-  var dl='M'+X(0)+' '+Y(D[0]);
-  for(var i=1;i<n;i++)dl+='L'+X(i).toFixed(1)+' '+Y(D[i]).toFixed(1);
-  var da=dl+'L'+X(n-1)+' '+Y(0)+'L'+X(0)+' '+Y(0)+'Z';
-  o+='<path d="'+da+'" fill="#1f9d55" opacity="0.12"/>';
-  o+='<path d="'+dl+'" fill="none" stroke="#1f9d55" stroke-width="1.4"/>';
-  o+='<text x="'+(w-Rp+6)+'" y="'+(T+9)+'" class="ax">0%</text>';
-  o+='<text x="'+(w-Rp+6)+'" y="'+(T+PH)+'" class="ax">'+mn.toFixed(1)+'%</text>';
-  o+='<text x="8" y="'+(T+9)+'" class="axb">回撤</text>';
-  o+='</svg>';
-  host.innerHTML=o;
+  if(window.KLine&&window.KLine.available&&window.KLine.available()){
+    var mock=window.KLine.mockEquity(160);
+    window.KLine.renderDrawdown(host, mock.drawdown, mock.dates, {height:120});
+    return;
+  }
+  host.innerHTML='<div class="empty" style="padding:18px 12px"><div class="t">图表组件未加载</div></div>';
 }
 
 /* ================= page: 策略回测（列表 / 详情） ================= */
@@ -1288,11 +1262,11 @@ function btOverview(){
     '<div class="k"><div class="l">Alpha / Beta</div><div class="v">'+R.alpha+' / '+R.beta+'</div><div class="n">'+R.ir+'</div></div>'+
     '<div class="k"><div class="l">胜率 / 盈亏比</div><div class="v">'+R.win+' / '+R.pl+'</div><div class="n">'+R.n+'</div></div></div></div>';
   }
-  var eq='<div class="card" style="margin-bottom:12px"><div class="chead"><span class="t">净值曲线</span><span class="chip a">'+(window.LIVE_ON?'后复权 · 成本后 · 样本等权基准':'示意骨架 · 非真实收益')+'</span>'+
+  var eq='<div class="card" style="margin-bottom:12px"><div class="chead"><span class="t">净值曲线</span><span class="chip a">'+(window.LIVE_ON?'后复权 · 成本后 · 样本等权基准':'Lightweight Charts')+'</span>'+
     '<div class="r"><span class="mini"><span style="display:inline-block;width:10px;height:3px;background:#8E2B2F;vertical-align:3px;margin-right:4px"></span>策略 <span style="display:inline-block;width:10px;height:3px;background:#9aa0a6;vertical-align:3px;margin:0 4px 0 12px"></span>基准</span></div></div>'+
-    '<div id="eqc" style="padding:6px 10px 2px"></div>'+srcBar('2024-01-02 ~ 2026-12-11','Tushare Pro','后复权 · 成本后')+'</div>';
+    '<div id="eqc" style="padding:6px 10px 2px;min-height:210px"></div>'+srcBar('2024-01-02 ~ 2026-12-11','Tushare Pro','后复权 · 成本后')+'</div>';
   var dd='<div class="card" style="margin-bottom:12px"><div class="chead"><span class="t">回撤</span><span class="s">'+(R?('最大 '+R.mdd+' · '+R.mdd_note):'最大 −8.70% · 持续 34 日 · 修复 63 日 · 全期 3 次')+'</span>'+
-    '<div class="r"><span class="mini">示意骨架</span></div></div><div id="ddc" style="padding:4px 10px 0"></div></div>';
+    '<div class="r"><span class="mini">Lightweight Charts</span></div></div><div id="ddc" style="padding:4px 10px 0;min-height:120px"></div></div>';
   var heat='<div class="card"><div class="chead"><span class="t">月度收益</span><span class="s">单位 %，红涨绿跌</span>'+
     '<div class="r"><span class="mini">收益集中在少数月份 = 行情依赖型策略</span></div></div>'+
     '<div style="padding:12px 13px">'+monthHeat()+'</div></div>';
@@ -1592,7 +1566,7 @@ function simDetail(){
     '<div class="k"><div class="l">相对回测背离</div><div class="v '+cls(s.drift)+'">'+s.drift+'</div><div class="n">预期 '+s.exp+'</div></div></div></div>';
   var eq='<div class="card" style="margin-bottom:12px"><div class="chead"><span class="t">净值曲线</span><span class="chip a">模拟实线 vs 基准虚线</span>'+
     '<div class="r"><span class="mini">估值日期 '+asOf+'</span></div></div>'+
-    '<div id="simeq" style="padding:6px 10px 2px"></div>'+
+    '<div id="simeq" style="padding:6px 10px 2px;min-height:180px"></div>'+
     '<div class="src">'+ico('info',13)+'<span>总资产 = 现金 + 持仓市值；持仓按最近收盘价盯市，与回测同一套撮合和成本。</span></div></div>';
   var posBody=P.length?P.map(function(p){var pl=String(p.pl).indexOf('-')===0?'down':'up';return '<tr><td class="code">'+p.c+'</td><td class="nm">'+p.n+'</td>'+
       '<td class="r num">'+p.q+'</td><td class="r num">'+p.av+'</td><td class="r num">'+p.now+'</td><td class="r num">'+p.mv+'</td>'+

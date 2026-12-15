@@ -274,10 +274,208 @@
     return out;
   }
 
+  /* ---------- line / area charts (净值、回撤、模拟盘) ---------- */
+  var _lineStore = typeof WeakMap !== "undefined" ? new WeakMap() : null;
+  var _lineFallback = [];
+
+  function lineEntry(host) {
+    if (_lineStore) return _lineStore.get(host) || null;
+    for (var i = 0; i < _lineFallback.length; i++) {
+      if (_lineFallback[i].host === host) return _lineFallback[i];
+    }
+    return null;
+  }
+
+  function setLineEntry(host, entry) {
+    if (_lineStore) _lineStore.set(host, entry);
+    else {
+      for (var i = 0; i < _lineFallback.length; i++) {
+        if (_lineFallback[i].host === host) { _lineFallback[i] = entry; return; }
+      }
+      _lineFallback.push(entry);
+    }
+  }
+
+  function destroyLines(host) {
+    var entry = lineEntry(host);
+    if (!entry) return;
+    if (entry.ro) {
+      try { entry.ro.disconnect(); } catch (e) {}
+    }
+    if (entry.chart) {
+      try { entry.chart.remove(); } catch (e) {}
+    }
+    if (_lineStore) _lineStore.delete(host);
+    else _lineFallback = _lineFallback.filter(function (x) { return x.host !== host; });
+  }
+
+  function toLinePoints(values, dates) {
+    var out = [];
+    var n = values.length;
+    for (var i = 0; i < n; i++) {
+      var v = Number(values[i]);
+      if (!isFinite(v)) continue;
+      var t;
+      if (dates && dates[i]) t = String(dates[i]).slice(0, 10);
+      else {
+        var d = new Date(Date.UTC(2024, 0, 2) + i * 86400000);
+        while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d = new Date(d.getTime() + 86400000);
+        t = d.toISOString().slice(0, 10);
+      }
+      out.push({ time: t, value: v });
+    }
+    return out;
+  }
+
+  function baseChartOptions(width, height) {
+    return {
+      width: width,
+      height: height,
+      layout: {
+        background: { color: "#ffffff" },
+        textColor: "#6b655c",
+        fontFamily: "Outfit, Noto Sans SC, system-ui, sans-serif",
+        fontSize: 11
+      },
+      grid: {
+        vertLines: { color: "#f0ece2" },
+        horzLines: { color: "#f0ece2" }
+      },
+      crosshair: {
+        mode: global.LightweightCharts.CrosshairMode.Normal,
+        vertLine: { color: "#9aa0a6", width: 1, style: 2, labelBackgroundColor: "#5c564c" },
+        horzLine: { color: "#9aa0a6", width: 1, style: 2, labelBackgroundColor: "#5c564c" }
+      },
+      rightPriceScale: { borderColor: "#e6e0d4", scaleMargins: { top: 0.08, bottom: 0.08 } },
+      timeScale: { borderColor: "#e6e0d4", rightOffset: 2 },
+      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+      handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true }
+    };
+  }
+
+  function renderLines(host, seriesList, options) {
+    options = options || {};
+    if (!host) return;
+    if (!available()) {
+      host.innerHTML = '<div class="empty" style="padding:20px 12px"><div class="t">图表组件未加载</div></div>';
+      return;
+    }
+    seriesList = seriesList || [];
+    destroyLines(host);
+    host.innerHTML = "";
+    var height = options.height || 196;
+    host.style.height = height + "px";
+    var width = host.clientWidth || 700;
+    var chart = global.LightweightCharts.createChart(host, baseChartOptions(width, height));
+    var created = [];
+    seriesList.forEach(function (s) {
+      if (!s || !s.data || !s.data.length) return;
+      var opts = {
+        color: s.color || "#8E2B2F",
+        lineWidth: s.lineWidth || 2,
+        lineStyle: s.dashed ? 2 : 0,
+        priceLineVisible: false,
+        lastValueVisible: true,
+        crosshairMarkerVisible: true,
+        title: s.title || ""
+      };
+      if (s.priceFormat) opts.priceFormat = s.priceFormat;
+      var series;
+      if (s.area) {
+        series = chart.addAreaSeries({
+          lineColor: s.color || "#1f9d55",
+          topColor: s.topColor || "rgba(31,157,85,0.28)",
+          bottomColor: s.bottomColor || "rgba(31,157,85,0.02)",
+          lineWidth: s.lineWidth || 2,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          priceFormat: s.priceFormat
+        });
+      } else {
+        series = chart.addLineSeries(opts);
+      }
+      series.setData(s.data);
+      created.push(series);
+    });
+    chart.timeScale().fitContent();
+    var ro = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(function () {
+        chart.applyOptions({ width: host.clientWidth || width });
+      });
+      ro.observe(host);
+    }
+    setLineEntry(host, { host: host, chart: chart, series: created, ro: ro });
+  }
+
+  function renderEquity(host, equity, bench, dates, options) {
+    options = options || {};
+    var mode = options.mode || "pct"; // pct: 相对 100 的涨跌幅；nav: 净值
+    var fmt = mode === "nav"
+      ? { type: "custom", minMove: 0.001, formatter: function (p) { return Number(p).toFixed(3); } }
+      : { type: "custom", minMove: 0.01, formatter: function (p) { return (Number(p) - 100).toFixed(1) + "%"; } };
+    var series = [{
+      title: "策略",
+      color: "#8E2B2F",
+      lineWidth: 2,
+      data: toLinePoints(equity || [], dates),
+      priceFormat: fmt
+    }];
+    if (bench && bench.length) {
+      series.push({
+        title: "基准",
+        color: "#9aa0a6",
+        dashed: true,
+        lineWidth: 1,
+        data: toLinePoints(bench, dates),
+        priceFormat: fmt
+      });
+    }
+    renderLines(host, series, { height: options.height || 196 });
+  }
+
+  function renderDrawdown(host, drawdowns, dates, options) {
+    options = options || {};
+    var fmt = { type: "custom", minMove: 0.01, formatter: function (p) { return Number(p).toFixed(1) + "%"; } };
+    renderLines(host, [{
+      title: "回撤",
+      color: "#1f9d55",
+      area: true,
+      topColor: "rgba(31,157,85,0.28)",
+      bottomColor: "rgba(31,157,85,0.02)",
+      data: toLinePoints(drawdowns || [], dates),
+      priceFormat: fmt
+    }], { height: options.height || 120 });
+  }
+
+  function mockEquity(n) {
+    n = n || 120;
+    var S = [], B = [], D = [], dates = [];
+    var s = 100, b = 100, seed = 77, peak = 100;
+    function rnd() { seed = seed * 16807 % 2147483647; return (seed - 1) / 2147483646; }
+    var start = Date.UTC(2024, 0, 2), i = 0;
+    while (S.length < n) {
+      var day = new Date(start + i * 86400000); i += 1;
+      if (day.getUTCDay() === 0 || day.getUTCDay() === 6) continue;
+      s *= 1 + (rnd() - 0.45) * 0.026 + 0.0011;
+      b *= 1 + (rnd() - 0.5) * 0.018 + 0.0004;
+      if (s > peak) peak = s;
+      S.push(s); B.push(b); D.push((s / peak - 1) * 100);
+      dates.push(day.toISOString().slice(0, 10));
+    }
+    return { equity: S, bench: B, drawdown: D, dates: dates };
+  }
+
   global.KLine = {
     available: available,
     render: render,
     destroy: destroy,
-    mockBars: mockBars
+    mockBars: mockBars,
+    renderLines: renderLines,
+    renderEquity: renderEquity,
+    renderDrawdown: renderDrawdown,
+    destroyLines: destroyLines,
+    toLinePoints: toLinePoints,
+    mockEquity: mockEquity
   };
 })(window);
