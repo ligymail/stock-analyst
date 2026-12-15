@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import os
+import tempfile
 import unittest
-from datetime import date, datetime
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from backend.engines import Broker, Frame, _fill_pending, rank_candidates
-from backend.indicators import rsi, sma
-from backend.markets import resolve_trading_day, trade_cost
+_DB = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+_DB.close()
+os.environ["ANALYST_DB"] = _DB.name
+
+from backend.engines import Broker, Frame, _fill_pending, _sellable, rank_candidates
+from backend.indicators import cross_up, rsi, sma, volume_ratio
+from backend.markets import MARKETS, resolve_trading_day, trade_cost
 from backend.service import World, content_hash
+from backend.store import load_state, save_state
 from backend.universe import Symbol, hfq_closes, qfq_closes
 
 
@@ -148,8 +155,77 @@ class AnalystTest(unittest.TestCase):
         _fill_pending(book, [{"code": "600519", "side": "sell", "shares": 100, "est_px": 10}], {"600519": flat}, {"600519": symbol}, strategy, dates, 2)
         self.assertEqual(len(book.trades), 2)
         self.assertLess(book.cash, 1_000_000)
+        self.assertAlmostEqual(book.trades[0]["p"], 10 * (1 + MARKETS["A"].slippage), places=4)
+        self.assertAlmostEqual(book.trades[1]["p"], 10 * (1 - MARKETS["A"].slippage), places=4)
         self.assertGreater(trade_cost("A", 1000, "buy"), 0)
         self.assertGreater(trade_cost("A", 1000, "sell"), trade_cost("A", 1000, "buy"))
+
+    def test_volume_ratio_excludes_today_and_cross_uses_neighbors(self):
+        ratios = volume_ratio([10, 10, 10, 10, 10, 50], 5)
+        self.assertIsNone(ratios[4])
+        self.assertAlmostEqual(ratios[5], 5.0)
+        fast = [1.0, 1.0, 3.0, 0.0]
+        slow = [2.0, 2.0, 2.0, 2.0]
+        self.assertFalse(cross_up(fast, slow, 1))
+        self.assertTrue(cross_up(fast, slow, 2))
+        self.assertFalse(cross_up(fast, slow, 3))
+
+    def test_min_commission_settlement_and_raw_bars(self):
+        self.assertEqual(trade_cost("A", 100, "buy"), 5.0)
+        self.assertEqual(MARKETS["HK"].settlement, "T+2 交收")
+        self.assertFalse(_sellable("HK", 0, 1))
+        self.assertTrue(_sellable("HK", 0, 2))
+        self.assertTrue(_sellable("A", 0, 1))
+        series = self.world.series["000858"]
+        raw_close = series.adjusted("raw")[3]
+        qfq_close = series.adjusted("qfq")[3]
+        self.assertAlmostEqual(raw_close[-1], qfq_close[-1], places=2)
+        self.assertNotAlmostEqual(raw_close[10], qfq_close[10], places=2)
+
+    def test_watch_survives_a_new_world(self):
+        self.world.add_watch("600900", "持久化")
+        save_state(self.world.export_state())
+        self.assertIn("600900", load_state()["watch"])
+        again = World(datetime(2026, 12, 15, 12, 39, tzinfo=ZoneInfo("Asia/Shanghai")))
+        codes = {row["c"] for row in again.snapshot()["watch"]}
+        self.assertIn("600900", codes)
+
+
+class ApiTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        db.close()
+        os.environ["ANALYST_DB"] = db.name
+        from fastapi.testclient import TestClient
+
+        from backend.app import app, reset_world
+
+        reset_world()
+        cls.client = TestClient(app)
+
+    def test_watch_notify_quote_report_and_export(self):
+        added = self.client.post("/api/watch", json={"code": "600900", "group": "测试"})
+        self.assertEqual(added.status_code, 200)
+        self.assertTrue(any(row["c"] == "600900" for row in added.json()["watch"]))
+        removed = self.client.delete("/api/watch/600900")
+        self.assertFalse(any(row["c"] == "600900" for row in removed.json()["watch"]))
+        created = self.client.post("/api/notify", json={"code": "600519"})
+        self.assertEqual(created.status_code, 200)
+        self.assertTrue(any("600519" in item["obj"] and item["id"] != "n1" for item in created.json()["notifs"]))
+        raw = self.client.get("/api/quote/000858", params={"adjust": "raw"})
+        qfq = self.client.get("/api/quote/000858", params={"adjust": "qfq"})
+        self.assertEqual(raw.status_code, 200)
+        self.assertAlmostEqual(raw.json()["bars"][-1]["c"], qfq.json()["bars"][-1]["c"], places=2)
+        self.assertTrue(any(abs(a["c"] - b["c"]) > 1 for a, b in zip(raw.json()["bars"], qfq.json()["bars"])))
+        report = self.client.get("/api/report", params={"market": "A", "version": "v2"})
+        self.assertEqual(report.status_code, 200)
+        self.assertEqual(report.json()["version"], "v2")
+        self.assertNotIn("12.40", report.json()["ann"])
+        exported = self.client.get("/api/export/trades.csv", params={"market": "A"})
+        self.assertTrue(exported.text.startswith("date,code,name,side"))
+        cleared = self.client.post("/api/inbox/read")
+        self.assertEqual(cleared.json()["unread"], 0)
 
 
 if __name__ == "__main__":

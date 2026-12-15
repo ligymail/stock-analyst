@@ -6,10 +6,11 @@ import re
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from backend.service import World
+from backend.store import save_state
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / "frontend"
@@ -24,6 +25,18 @@ def world() -> World:
     if _world is None:
         _world = World()
     return _world
+
+
+def reset_world() -> None:
+    global _world
+    _world = None
+
+
+def _commit(market: str = "A") -> dict:
+    save_state(world().export_state())
+    if market not in ("A", "HK", "US"):
+        market = "A"
+    return world().snapshot(market)
 
 
 def _code(value: str) -> str:
@@ -73,13 +86,13 @@ def add_watch(body: WatchIn):
         world().add_watch(code, body.group[:20])
     except KeyError:
         raise HTTPException(status_code=404, detail="样本中没有这只股票") from None
-    return world().snapshot()
+    return _commit()
 
 
 @app.delete("/api/watch/{code}")
 def remove_watch(code: str):
     world().remove_watch(_code(code))
-    return world().snapshot()
+    return _commit()
 
 
 @app.post("/api/analyze")
@@ -100,7 +113,7 @@ def rearm(nid: str):
         raise HTTPException(status_code=404, detail="没有这条通知") from None
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
-    return world().snapshot()
+    return _commit()
 
 
 @app.post("/api/notify/{nid}/pause")
@@ -111,7 +124,7 @@ def pause_notify(nid: str):
         world().set_notify_status(nid, "pause")
     except StopIteration:
         raise HTTPException(status_code=404, detail="没有这条通知") from None
-    return world().snapshot()
+    return _commit()
 
 
 @app.post("/api/sim")
@@ -123,7 +136,7 @@ def create_sim(body: SimIn):
         world().create_sim(name, body.version, float(body.initial), body.market)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
-    return world().snapshot(body.market)
+    return _commit(body.market)
 
 
 @app.post("/api/sim/{sid}/{action}")
@@ -146,4 +159,60 @@ def sim_action(sid: str, action: str):
         found["status"] = "运行中"
     else:
         found["status"] = "已停止"
-    return world().snapshot(found["market"])
+    return _commit(found["market"])
+
+
+class NotifyIn(BaseModel):
+    code: str
+
+
+@app.post("/api/notify")
+def create_notify(body: NotifyIn):
+    code = _code(body.code)
+    if code not in world().symbols:
+        raise HTTPException(status_code=404, detail="样本中没有这只股票")
+    world().add_notification(code)
+    return _commit(world().symbols[code].market)
+
+
+@app.post("/api/screen/refresh")
+def refresh_screen():
+    world().refresh_screens()
+    return world().snapshot()
+
+
+@app.get("/api/report")
+def report(market: str = "A", version: str = "v3"):
+    if market not in ("A", "HK", "US") or version not in ("v1", "v2", "v3"):
+        raise HTTPException(status_code=400, detail="市场或版本不正确")
+    return world().report_view(market, version)
+
+
+@app.get("/api/quote/{code}")
+def quote(code: str, adjust: str = "qfq"):
+    code = _code(code)
+    if code not in world().symbols:
+        raise HTTPException(status_code=404, detail="样本中没有这只股票")
+    if adjust not in ("qfq", "raw"):
+        raise HTTPException(status_code=400, detail="复权口径不正确")
+    return world().quote_bars(code, adjust)
+
+
+@app.post("/api/inbox/read")
+def read_inbox():
+    world().mark_inbox_read()
+    return _commit()
+
+
+@app.get("/api/export/watch.csv")
+def export_watch():
+    body = world().watch_csv()
+    return Response(content=body, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=watch.csv"})
+
+
+@app.get("/api/export/trades.csv")
+def export_trades(market: str = "A"):
+    if market not in ("A", "HK", "US"):
+        market = "A"
+    body = world().trades_csv(market)
+    return Response(content=body, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=trades.csv"})

@@ -20,6 +20,7 @@ from backend.engines import (
     walk_forward,
 )
 from backend.markets import MARKETS, resolve_trading_day
+from backend.store import load_state
 from backend.universe import SYMBOLS, build_universe, last_signal_ok
 
 PROMPT_VERSION = "v1.3"
@@ -141,6 +142,7 @@ class World:
         self._replay_notifications()
         self.reports: dict[str, dict] = {}
         self.report_pack: dict[str, dict] = {}
+        self.alt_reports: dict[str, dict] = {}
         started = time.perf_counter()
         for market in ("A", "HK", "US"):
             self._ensure_report(market, diagnostics=(market == "A"))
@@ -149,6 +151,9 @@ class World:
         self.filters = self._seed_filters()
         self.screen_runs: dict[str, dict] = {}
         self.refresh_screens()
+        saved = load_state()
+        if saved:
+            self.restore_state(saved)
 
     def _sample_end(self) -> date:
         days = []
@@ -173,12 +178,18 @@ class World:
             return [d for d in dates if d <= as_of]
         return dates
 
-    def _ensure_report(self, market: str, diagnostics: bool = False) -> dict:
-        if market in self.report_pack and not diagnostics:
+    def report_view(self, market: str, version: str) -> dict:
+        if version == "v3":
+            return self._ensure_report(market, diagnostics=(market == "A"))["view"]
+        key = f"{market}:{version}"
+        if key not in self.alt_reports:
+            self.alt_reports[key] = self._ensure_report(market, diagnostics=False, version=version, store=False)
+        return self.alt_reports[key]["view"]
+
+    def _ensure_report(self, market: str, diagnostics: bool = False, version: str = "v3", store: bool = True) -> dict:
+        if store and version == "v3" and market in self.report_pack and (not diagnostics or self.report_pack[market].get("diagnostics")):
             return self.report_pack[market]
-        if market in self.report_pack and diagnostics and self.report_pack[market].get("diagnostics"):
-            return self.report_pack[market]
-        strategy = dict(self.version("v3"))
+        strategy = dict(self.version(version))
         strategy["market"] = market
         frames = {c: f for c, f in self.hfq.items() if self.symbols[c].market == market}
         symbols = {c: s for c, s in self.symbols.items() if s.market == market}
@@ -189,15 +200,15 @@ class World:
             "diagnostics": False,
             "wf": [],
             "sens": None,
-            "mc": None,
+            "mc": monte_carlo(stat["rets"]),
         }
         if diagnostics:
             pack["wf"] = walk_forward(frames, symbols, strategy, dates)
             pack["sens"] = sensitivity(frames, symbols, strategy, dates)
-            pack["mc"] = monte_carlo(stat["rets"])
             pack["diagnostics"] = True
         pack["view"] = self._view_report(market, strategy, stat, pack)
-        self.report_pack[market] = pack
+        if store and version == "v3":
+            self.report_pack[market] = pack
         return pack
 
     def refresh_screens(self) -> None:
@@ -513,6 +524,7 @@ class World:
             "mc": mc,
             "hash": strategy["hash"],
             "version": strategy["version"],
+            "rules": self._rules(strategy),
         }
 
     def _split_view(self, market: str, strategy: dict, dates: list[str]) -> dict:
@@ -899,7 +911,7 @@ class World:
                 }
                 for t in trades
             ],
-            "logs": (stat or {}).get("logs") or ["实例尚无成交"],
+            "logs": (stat or {}).get("logs") or ["没有连亏冻结记录"],
             "alerts": sim.get("alerts") or [],
         }
 
@@ -928,6 +940,109 @@ class World:
             logs.extend(note["logs"][-3:])
         logs.sort(key=lambda item: item["t"], reverse=True)
         return logs[:12]
+
+    def export_state(self) -> dict:
+        sims = []
+        for sim in self.sims:
+            sims.append({key: sim[key] for key in ("id", "name", "version", "market", "initial", "status", "scope", "start", "end")})
+        return {"watch": self.watch, "notifications": self.notifications, "inbox": self.inbox, "sims": sims}
+
+    def restore_state(self, state: dict) -> None:
+        watch = state.get("watch")
+        if isinstance(watch, dict):
+            self.watch = {code: meta for code, meta in watch.items() if code in self.symbols}
+        notes = state.get("notifications")
+        if isinstance(notes, list) and notes:
+            self.notifications = notes
+        inbox = state.get("inbox")
+        if isinstance(inbox, list):
+            self.inbox = inbox
+        specs = state.get("sims")
+        if isinstance(specs, list) and specs:
+            rebuilt = []
+            for spec in specs:
+                if spec.get("version") not in ("v1", "v2", "v3") or spec.get("market") not in ("A", "HK", "US"):
+                    continue
+                sim = self._make_sim(
+                    spec["id"],
+                    spec.get("name") or "未命名",
+                    spec["version"],
+                    float(spec.get("initial") or 100000),
+                    spec["market"],
+                    spec.get("start") or self._dates(spec["market"])[-40],
+                    spec.get("end") or self._dates(spec["market"])[-1],
+                    spec.get("status") or "运行中",
+                    spec.get("scope") or "全市场样本",
+                )
+                rebuilt.append(sim)
+            if rebuilt:
+                self.sims = rebuilt
+        self.refresh_screens()
+
+    def quote_bars(self, code: str, mode: str) -> dict:
+        if mode not in ("qfq", "raw"):
+            mode = "qfq"
+        frame = self.qfq[code] if mode == "qfq" else make_frame(self.series[code], "raw")
+        start = max(0, len(frame.close) - 96)
+        bars = []
+        for i in range(start, len(frame.close)):
+            bars.append({
+                "d": frame.dates[i],
+                "o": round(frame.open[i], 4),
+                "h": round(frame.high[i], 4),
+                "l": round(frame.low[i], 4),
+                "c": round(frame.close[i], 4),
+                "v": frame.volume[i],
+                "ma5": _num(frame.ma[5][i]),
+                "ma10": _num(frame.ma[10][i]),
+                "ma20": _num(frame.ma[20][i]),
+                "dif": _num(frame.dif[i]),
+                "dea": _num(frame.dea[i]),
+                "hist": _num(frame.hist[i]),
+                "rsi6": _num(frame.rsi[6][i]),
+                "rsi14": _num(frame.rsi[14][i]),
+            })
+        return {"code": code, "adjust": mode, "bars": bars}
+
+    def add_notification(self, code: str) -> dict:
+        symbol = self.symbols[code]
+        entry = self.version("v3")["entry"]
+        nid = f"n{len(self.notifications) + 1}"
+        note = self._notice(nid, code, symbol.name, entry, "启用", f"策略 {self.version('v3')['version']}")
+        self.notifications.append(note)
+        as_of = self.health[symbol.market].get("screen_date")
+        if as_of:
+            self._check_one(note, as_of)
+        if note["st"] in ("启用", "已重新武装"):
+            note["next"] = "下一交易日收盘后"
+        return note
+
+    def mark_inbox_read(self) -> int:
+        changed = 0
+        for item in self.inbox:
+            if not item.get("read"):
+                item["read"] = True
+                changed += 1
+        return changed
+
+    def watch_csv(self) -> str:
+        lines = ["code,name,market,group,note,close,change_pct"]
+        for row in self._watch_rows():
+            lines.append(",".join([
+                row["c"], row["n"], row["m"], row["g"], (row["note"] or "").replace(",", " "),
+                row["p"].replace(",", ""), str(row["ch"]),
+            ]))
+        return "\n".join(lines) + "\n"
+
+    def trades_csv(self, market: str) -> str:
+        stat = self.report_pack[market]["stat"]
+        lines = ["date,code,name,side,price,shares,amount,version"]
+        for trade in stat["broker_trades"]:
+            lines.append(",".join([
+                trade["d"], trade["c"], trade["n"], trade["dir"],
+                f"{trade['p']:.4f}", str(trade["q"]), f"{trade['amt']:.2f}", trade["ver"],
+            ]))
+        return "\n".join(lines) + "\n"
 
     def analyze(self, code: str) -> dict:
         symbol = self.symbols[code]
@@ -967,6 +1082,8 @@ class World:
     def set_notify_status(self, nid: str, action: str) -> dict:
         note = next(item for item in self.notifications if item["id"] == nid)
         if action == "pause":
+            if note["st"] == "失效":
+                raise ValueError("失效条件不能改为暂停")
             note["st"] = "暂停"
             note["next"] = "—"
         elif action == "rearm":

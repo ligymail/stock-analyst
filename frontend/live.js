@@ -15,6 +15,7 @@ function applyReport(R) {
     BT_MONTHS = R.months.map(function (m) { return m.v; });
   }
   if (R.sens && R.sens.grid) BT_SENS = R.sens.grid;
+  if (R.rules) BT_RULES = R.rules;
 }
 
 function applyLive(snap) {
@@ -31,6 +32,8 @@ function applyLive(snap) {
   if (SCREENS.f1) SCREEN_ROWS = SCREENS.f1;
   NOTIFS = snap.notifs;
   LOGS = snap.logs;
+  INBOX = snap.inbox || [];
+  UNREAD = snap.unread || 0;
   VERSIONS = snap.versions;
   if (snap.rules) BT_RULES = snap.rules;
   TRADES = snap.trades;
@@ -199,6 +202,12 @@ function installCharts() {
       ? SCREEN_ROWS.filter(function (w) { return !w.m || w.m === mkt; })
       : WATCH.filter(function (w) { return w.m === mkt; });
     if (!list.length) list = WATCH;
+    if (window.QUOTE_PIN) {
+      var pin = null;
+      for (var pi = 0; pi < list.length; pi++) if (list[pi].c === QUOTE_PIN) pin = list[pi];
+      if (!pin) pin = { c: QUOTE_PIN };
+      list = [pin].concat(list.filter(function (w) { return w.c !== pin.c; }));
+    }
     var s = list[quoteStock] || list[0];
     var bars = s ? barsFor(s.c) : [];
     if (!bars.length) { prevBuild(host); return; }
@@ -351,7 +360,89 @@ function bootAnalyst() {
       render();
     });
   }
+    function currentQuoteCode() {
+    if (window.QUOTE_PIN) return QUOTE_PIN;
+    var list = quoteTab === "筛选结果"
+      ? SCREEN_ROWS.filter(function (w) { return !w.m || w.m === mkt; })
+      : WATCH.filter(function (w) { return w.m === mkt; });
+    if (!list.length) list = WATCH;
+    var s = list[quoteStock] || list[0];
+    return s ? s.c : "";
+  }
+  function download(url) {
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = url.indexOf("trades") >= 0 ? "trades.csv" : "watch.csv";
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
   document.addEventListener("click", function (e) {
+    if ((e.target.closest("[data-wi]") || e.target.closest("[data-jump]")) && window.ADJ === "raw") {
+      setTimeout(function () {
+        var picked = currentQuoteCode();
+        if (!picked) return;
+        fetch("/api/quote/" + encodeURIComponent(picked) + "?adjust=raw")
+          .then(function (r) { return r.json(); })
+          .then(function (pack) { if (QUOTES[picked]) { QUOTES[picked].bars = pack.bars; render(); } })
+          .catch(function () {});
+      }, 0);
+    }
+    var rerun = e.target.closest("[data-rerun]");
+    if (rerun) { postJSON("/api/screen/refresh").then(function (snap) { applyLive(snap); syncMkt(); render(); }).catch(function () {}); return; }
+    var exp = e.target.closest("[data-export]");
+    if (exp) {
+      var kind = exp.getAttribute("data-export");
+      download(kind === "trades" ? "/api/export/trades.csv?market=" + encodeURIComponent(mkt) : "/api/export/watch.csv");
+      return;
+    }
+    var off = e.target.closest("[data-unwatch]");
+    if (off) {
+      fetch("/api/watch/" + encodeURIComponent(off.getAttribute("data-unwatch")), { method: "DELETE" })
+        .then(function (r) { return r.json(); })
+        .then(function (snap) { applyLive(snap); syncMkt(); render(); })
+        .catch(function () {});
+      return;
+    }
+    var note = e.target.closest("[data-notify]");
+    if (note) { postJSON("/api/notify", { code: note.getAttribute("data-notify") }).then(function (snap) { applyLive(snap); cur = "notify"; notifyTab = "list"; syncNav(); render(); }).catch(function () {}); return; }
+    var read = e.target.closest("[data-read]");
+    if (read) { postJSON("/api/inbox/read").then(function (snap) { applyLive(snap); render(); }).catch(function () {}); return; }
+    var adj = e.target.closest("[data-adj]");
+    if (adj) {
+      var mode = adj.getAttribute("data-adj");
+      var code = currentQuoteCode();
+      window.ADJ = mode;
+      if (!code) { render(); return; }
+      fetch("/api/quote/" + encodeURIComponent(code) + "?adjust=" + mode)
+        .then(function (r) { return r.json(); })
+        .then(function (pack) { if (QUOTES[code]) QUOTES[code].bars = pack.bars; render(); })
+        .catch(function () {});
+      return;
+    }
+    var verBtn = e.target.closest("[data-v]");
+    if (verBtn) {
+      var ver = VERSIONS[parseInt(verBtn.getAttribute("data-v"), 10)];
+      if (!ver) return;
+      fetch("/api/report?market=" + encodeURIComponent(mkt) + "&version=" + ver.v)
+        .then(function (r) { return r.json(); })
+        .then(function (view) { applyReport(view); render(); })
+        .catch(function () {});
+      return;
+    }
+    var run = e.target.closest("#runBt");
+    if (run) {
+      var chosen = VERSIONS[btVer] || VERSIONS[0];
+      run.disabled = true;
+      fetch("/api/report?market=" + encodeURIComponent(mkt) + "&version=" + (chosen ? chosen.v : "v3"))
+        .then(function (r) { return r.json(); })
+        .then(function (view) { applyReport(view); btTab = "report"; run.disabled = false; render(); })
+        .catch(function () { run.disabled = false; });
+      return;
+    }
+    var stop = e.target.closest("[data-simstop]");
+    if (stop) { postJSON("/api/sim/" + stop.getAttribute("data-simstop") + "/stop").then(reloadSnap).catch(function () {}); return; }
     var watch = e.target.closest("[data-watch]");
     if (watch) { postJSON("/api/watch", { code: watch.getAttribute("data-watch") }).then(reloadSnap).catch(function () {}); return; }
     var an = e.target.closest("[data-analyze]");

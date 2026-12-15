@@ -77,8 +77,10 @@ class BarSeries:
     amount: list[float]
 
     def adjusted(self, mode: str) -> tuple[list[float], list[float], list[float], list[float]]:
-        if mode not in ("qfq", "hfq"):
+        if mode not in ("qfq", "hfq", "raw"):
             raise ValueError(mode)
+        if mode == "raw":
+            return list(self.raw_open), list(self.raw_high), list(self.raw_low), list(self.raw_close)
         last_adj = self.adj[-1] if self.adj else 1.0
         opens, highs, lows, closes = [], [], [], []
         for o, h, l, c, a in zip(self.raw_open, self.raw_high, self.raw_low, self.raw_close, self.adj):
@@ -151,7 +153,8 @@ def build_symbol(symbol: Symbol, dates: list[date]) -> BarSeries:
     adj = [1.0] * n
     # 五粮液中途 2 送 1：后复权连续，前复权以最新因子缩放。
     if symbol.code == "000858" and n > 80:
-        split = n // 2
+        # 放在最近 40 根，60 日图能同时看到除权前后，前复权仍连续。
+        split = n - 40
         for i in range(split, n):
             adj[i] = 2.0
     target_economic = symbol.last * adj[-1]
