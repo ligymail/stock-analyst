@@ -1,0 +1,1033 @@
+"""把指标、筛选、回测和模拟盘收成页面要用的一份快照。"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+from backend.engines import (
+    evaluate,
+    make_frame,
+    monte_carlo,
+    monthly_returns,
+    rank_candidates,
+    run_backtest,
+    screen_market,
+    sensitivity,
+    walk_forward,
+)
+from backend.markets import MARKETS, resolve_trading_day
+from backend.universe import SYMBOLS, build_universe, last_signal_ok
+
+PROMPT_VERSION = "v1.3"
+SOURCE = "本地研究样本"
+
+
+def content_hash(payload: dict) -> str:
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode()).hexdigest()[:6]
+
+
+def _entry_v1():
+    return [{"id": "cross", "fast": 5, "slow": 10, "op": "up"}]
+
+
+def _entry_v2():
+    return [
+        {"id": "rsi", "n": 6, "op": "<", "value": 35},
+        {"id": "cross", "fast": 5, "slow": 10, "op": "up"},
+        {"id": "vr", "n": 5, "op": ">", "value": 1.2},
+    ]
+
+
+def _entry_v3():
+    return [
+        {"id": "rsi", "n": 6, "op": "<", "value": 30},
+        {"id": "cross", "fast": 5, "slow": 10, "op": "up"},
+        {"id": "vr", "n": 5, "op": ">", "value": 1.5},
+    ]
+
+
+def _strategy(version: str, entry: list[dict], stop: float, take: float, note: str, market: str = "A") -> dict:
+    body = {
+        "version": version,
+        "entry": entry,
+        "stop": stop,
+        "take": take,
+        "hold": 20,
+        "max_names": 5,
+        "max_weight": 0.20,
+        "loss_freeze": [3, 10],
+        "volume_cap": 0.10,
+        "note": note,
+    }
+    body["hash"] = content_hash(body)
+    body["market"] = market
+    body["initial"] = 1_000_000
+    return body
+
+
+def default_versions() -> list[dict]:
+    return [
+        _strategy("v3", _entry_v3(), 0.08, 0.20, "MA5/MA10 金叉 + RSI(6)<30 + 量比>1.5"),
+        _strategy("v2", _entry_v2(), 0.10, 0.20, "放宽 RSI 阈值至 35，量比>1.2"),
+        _strategy("v1", _entry_v1(), 0.10, 0.20, "初始版本：双均线交叉"),
+    ]
+
+
+def _px(value: float) -> str:
+    return f"{value:,.2f}"
+
+
+def _wan(value: float) -> str:
+    return f"{value / 10000:,.2f} 万"
+
+
+def _pct(value: float, signed: bool = True) -> str:
+    sign = "+" if signed and value > 0 else ""
+    return f"{sign}{value * 100:.2f}%"
+
+
+def _vol_text(shares: float, market: str) -> str:
+    if market == "A":
+        hands = shares / 100
+        if hands >= 10000:
+            return f"{hands / 10000:.1f} 万手"
+        return f"{hands:,.0f} 手"
+    if shares >= 1e8:
+        return f"{shares / 1e8:.2f} 亿股"
+    if shares >= 1e4:
+        return f"{shares / 1e4:.1f} 万股"
+    return f"{shares:,.0f} 股"
+
+
+def _amt_text(amount: float) -> str:
+    if amount >= 1e8:
+        return f"{amount / 1e8:.1f} 亿"
+    if amount >= 1e4:
+        return f"{amount / 1e4:.0f} 万"
+    return f"{amount:,.0f}"
+
+
+def _cls(value: float) -> str:
+    return "up" if value > 0 else ("down" if value < 0 else "muted")
+
+
+class World:
+    def __init__(self, now: datetime | None = None):
+        tz = ZoneInfo("Asia/Shanghai")
+        self.now = now.astimezone(tz) if now else datetime.now(tz)
+        self.health = {m: resolve_trading_day(m, self.now) for m in MARKETS}
+        end = self._sample_end()
+        self.series = build_universe(end)
+        self.symbols = {s.code: s for s in SYMBOLS}
+        self.qfq = {code: make_frame(series, "qfq") for code, series in self.series.items()}
+        self.hfq = {code: make_frame(series, "hfq") for code, series in self.series.items()}
+        for series in self.series.values():
+            ok, value = last_signal_ok(series)
+            if series.symbol.pattern == "oversold" and not ok:
+                raise RuntimeError(f"{series.symbol.code} 末日信号未成立 RSI={value}")
+        self.versions = default_versions()
+        self.watch = {
+            s.code: {"group": s.group, "note": s.note, "star": bool(s.note)}
+            for s in SYMBOLS
+            if s.watch
+        }
+        self.inbox: list[dict] = []
+        self.notifications = self._seed_notifications()
+        self._replay_notifications()
+        self.reports: dict[str, dict] = {}
+        self.report_pack: dict[str, dict] = {}
+        started = time.perf_counter()
+        for market in ("A", "HK", "US"):
+            self._ensure_report(market, diagnostics=(market == "A"))
+        self.boot_ms = int((time.perf_counter() - started) * 1000)
+        self.sims = self._seed_sims()
+        self.filters = self._seed_filters()
+        self.screen_runs: dict[str, dict] = {}
+        self.refresh_screens()
+
+    def _sample_end(self) -> date:
+        days = []
+        for info in self.health.values():
+            if info.get("as_of"):
+                days.append(date.fromisoformat(info["as_of"]))
+        return max(days) if days else self.now.date()
+
+    def version(self, name: str) -> dict:
+        for item in self.versions:
+            if item["version"] == name:
+                return item
+        raise KeyError(name)
+
+    def _dates(self, market: str) -> list[str]:
+        as_of = self.health[market].get("screen_date")
+        frames = [f for c, f in self.qfq.items() if self.symbols[c].market == market and not self.symbols[c].st]
+        if not frames:
+            return []
+        dates = frames[0].dates
+        if as_of and as_of in dates:
+            return [d for d in dates if d <= as_of]
+        return dates
+
+    def _ensure_report(self, market: str, diagnostics: bool = False) -> dict:
+        if market in self.report_pack and not diagnostics:
+            return self.report_pack[market]
+        if market in self.report_pack and diagnostics and self.report_pack[market].get("diagnostics"):
+            return self.report_pack[market]
+        strategy = dict(self.version("v3"))
+        strategy["market"] = market
+        frames = {c: f for c, f in self.hfq.items() if self.symbols[c].market == market}
+        symbols = {c: s for c, s in self.symbols.items() if s.market == market}
+        dates = self._dates(market)
+        stat = run_backtest(frames, symbols, strategy, dates)
+        pack = {
+            "stat": stat,
+            "diagnostics": False,
+            "wf": [],
+            "sens": None,
+            "mc": None,
+        }
+        if diagnostics:
+            pack["wf"] = walk_forward(frames, symbols, strategy, dates)
+            pack["sens"] = sensitivity(frames, symbols, strategy, dates)
+            pack["mc"] = monte_carlo(stat["rets"])
+            pack["diagnostics"] = True
+        pack["view"] = self._view_report(market, strategy, stat, pack)
+        self.report_pack[market] = pack
+        return pack
+
+    def refresh_screens(self) -> None:
+        for flt in self._filter_defs():
+            self.screen_runs[flt["id"]] = self._run_filter(flt)
+
+    def _filter_defs(self) -> list[dict]:
+        v3 = self.version("v3")
+        return [
+            {
+                "id": "f1",
+                "name": "金叉超卖反转",
+                "entry": v3["entry"],
+                "scope": "全市场",
+                "sched": "每日收盘后",
+                "src": f"引用 策略 {v3['version']}",
+                "version": v3["version"],
+            },
+            {
+                "id": "f2",
+                "name": "放量突破平台",
+                "entry": [
+                    {"id": "vr", "n": 5, "op": ">", "value": 2},
+                    {"id": "above_ma", "n": 20},
+                    {"id": "sentiment", "op": ">", "value": 60},
+                ],
+                "scope": "全市场",
+                "sched": "每日收盘后",
+                "src": "自定义",
+                "version": None,
+            },
+            {
+                "id": "f3",
+                "name": "情绪转正 + 技术多头",
+                "entry": [
+                    {"id": "sentiment", "op": ">", "value": 55},
+                    {"id": "ma_up", "n": 20},
+                ],
+                "scope": "自选股",
+                "sched": "每周一",
+                "src": "自定义",
+                "version": None,
+            },
+        ]
+
+    def _seed_filters(self) -> list[dict]:
+        return self._filter_defs()
+
+    def _run_filter(self, flt: dict) -> dict:
+        started = time.perf_counter()
+        rows = []
+        for market in ("A", "HK", "US"):
+            as_of = self.health[market].get("screen_date")
+            if not as_of:
+                continue
+            frames = {c: f for c, f in self.qfq.items() if self.symbols[c].market == market}
+            symbols = {c: s for c, s in self.symbols.items() if c in frames}
+            if flt["scope"] == "自选股":
+                frames = {c: f for c, f in frames.items() if c in self.watch}
+                symbols = {c: s for c, s in symbols.items() if c in frames}
+            found = screen_market(frames, symbols, flt["entry"], as_of)
+            rows.extend(found)
+        ranked_input = [
+            {
+                "code": row["code"],
+                "market": row["market"],
+                "hits": [{"text": h.text, "kind": h.kind} for h in row["hits"]],
+                "sentiment": row["sentiment"],
+            }
+            for row in rows
+        ]
+        ranked = rank_candidates(ranked_input, limit=12)
+        by_code = {item["code"]: item for item in ranked}
+        ordered = sorted(rows, key=lambda row: (-(by_code.get(row["code"], {}).get("score") or 0), row["code"]))
+        elapsed = int((time.perf_counter() - started) * 1000)
+        return {"rows": ordered, "ranked": by_code, "elapsed_ms": max(elapsed, 1), "at": self.now.strftime("%Y-%m-%d %H:%M")}
+
+    def _seed_notifications(self) -> list[dict]:
+        v3 = self.version("v3")
+        v2 = self.version("v2")
+        return [
+            self._notice("n1", "600519", "贵州茅台", [{"id": "rsi", "n": 6, "op": "<", "value": 30}], "启用", f"策略 {v3['version']}"),
+            self._notice("n2", "300750", "宁德时代", [{"id": "vr", "n": 5, "op": ">", "value": 2}, {"id": "above_ma", "n": 20}], "启用", "自定义"),
+            self._notice("n3", "000858", "五粮液", [{"id": "sentiment", "op": ">", "value": 80}], "启用", "筛选器"),
+            self._notice("n4", "688111", "金山办公", [{"id": "above_ma", "n": 20}], "暂停", f"策略 {v2['version']}"),
+            self._notice("n5", "601318", "中国平安", [{"id": "rsi", "n": 12, "op": "<", "value": 35}], "失效", f"策略 {v2['version']}", why="标的条件来源已归档，停止检查"),
+        ]
+
+    def _notice(self, nid, code, name, entry, status, source, why=""):
+        return {
+            "id": nid,
+            "code": code,
+            "obj": f"{code} {name}",
+            "entry": entry,
+            "cond": self._cond_text(entry),
+            "ch": "站内",
+            "st": status,
+            "src": source,
+            "last": "—",
+            "next": "—",
+            "hits": 0,
+            "logs": [],
+            "snapshot": None,
+            "why": why,
+        }
+
+    def _cond_text(self, entry: list[dict]) -> str:
+        parts = []
+        for cond in entry:
+            if cond["id"] == "rsi":
+                parts.append(f"RSI({cond['n']}) {cond['op']} {cond['value']:g}")
+            elif cond["id"] == "cross":
+                parts.append(f"MA{cond['fast']} 上穿 MA{cond['slow']}")
+            elif cond["id"] == "vr":
+                parts.append(f"量比 {cond['op']} {cond['value']:g}")
+            elif cond["id"] == "above_ma":
+                parts.append(f"收盘 > MA{cond['n']}")
+            elif cond["id"] == "ma_up":
+                parts.append(f"MA{cond['n']} 上行")
+            elif cond["id"] == "sentiment":
+                parts.append(f"情绪分 {cond['op']} {cond['value']:g}")
+        return " 且 ".join(parts)
+
+    def _replay_notifications(self) -> None:
+        for note in self.notifications:
+            if note["st"] in ("暂停", "失效"):
+                note["last"] = "—"
+                note["next"] = "—"
+                continue
+            frame = self.qfq.get(note["code"])
+            symbol = self.symbols.get(note["code"])
+            if frame is None or symbol is None:
+                note["st"] = "失效"
+                note["why"] = "标的不在样本中"
+                continue
+            as_of = self.health[symbol.market].get("screen_date")
+            dates = [d for d in frame.dates if as_of and d <= as_of][-6:]
+            for dt in dates:
+                if note["st"] not in ("启用", "已重新武装"):
+                    break
+                self._check_one(note, dt)
+            if note["st"] in ("启用", "已重新武装"):
+                note["next"] = "下一交易日收盘后"
+
+    def _check_one(self, note: dict, dt: str) -> None:
+        frame = self.qfq[note["code"]]
+        symbol = self.symbols[note["code"]]
+        i = frame.by_date.get(dt)
+        if i is None:
+            return
+        hits = evaluate(frame, i, note["entry"], symbol.sentiment)
+        close = frame.close[i]
+        if hits:
+            detail = " · ".join(h.text for h in hits)
+            result, flag = "满足", "ok"
+        else:
+            detail = self._miss_text(frame, i, note["entry"], symbol.sentiment)
+            result, flag = "未满足", "no"
+        note["logs"].append({"t": f"{dt} 17:06:00", "c": note["obj"], "cond": note["cond"], "r": result, "v": detail, "st": flag})
+        note["last"] = dt[5:] + " 17:06"
+        note["hits"] = note["hits"] + (1 if hits else 0)
+        if hits and note["st"] in ("启用", "已重新武装"):
+            note["st"] = "已触发"
+            note["next"] = "—"
+            note["snapshot"] = {"date": dt, "close": close, "hits": [{"text": h.text, "kind": h.kind} for h in hits]}
+            self.inbox.insert(0, {
+                "id": f"in-{note['id']}-{dt}",
+                "title": f"{note['obj']} 满足 {note['cond']}",
+                "detail": detail,
+                "time": dt[5:] + " 17:06",
+                "tag": "已触发",
+                "read": False,
+            })
+
+    def _miss_text(self, frame, i, entry, sentiment) -> str:
+        bits = []
+        for cond in entry:
+            if cond["id"] == "rsi":
+                value = frame.rsi[cond["n"]][i]
+                bits.append("RSI 样本不足" if value is None else f"RSI({cond['n']})={value:.1f}")
+            elif cond["id"] == "vr":
+                value = frame.vr[i]
+                bits.append("量比 —" if value is None else f"量比 {value:.1f}")
+            elif cond["id"] == "above_ma":
+                average = frame.ma[cond["n"]][i]
+                if average is None:
+                    bits.append(f"MA{cond['n']} —")
+                else:
+                    bits.append(f"收盘 {frame.close[i]:.2f} / MA{cond['n']} {average:.2f}")
+            elif cond["id"] == "sentiment":
+                bits.append("情绪分 —" if sentiment is None else f"情绪分 {sentiment:.0f}")
+            elif cond["id"] == "cross":
+                bits.append("未上穿")
+        return " · ".join(bits) if bits else "未满足"
+
+    def _seed_sims(self) -> list[dict]:
+        dates = self._dates("A")
+        if len(dates) < 90:
+            return []
+        start = dates[-80]
+        end = dates[-1]
+        paused_end = dates[-8]
+        return [
+            self._make_sim("sim-01", "金叉超卖 · 全A", "v3", 1_000_000, "A", start, end, "运行中", "全市场样本"),
+            self._make_sim("sim-02", "放量突破 · 样本", "v2", 300_000, "A", start, end, "运行中", "全市场样本"),
+            self._make_sim("sim-03", "双均线对照", "v1", 500_000, "A", start, paused_end, "已暂停", "全市场样本"),
+            {
+                "id": "sim-04",
+                "name": "试跑 · 空仓验证",
+                "version": "v3",
+                "market": "A",
+                "initial": 100_000,
+                "cash": 100_000,
+                "status": "已停止",
+                "scope": "全市场样本",
+                "start": end,
+                "end": end,
+                "stat": None,
+                "alerts": [],
+            },
+        ]
+
+    def _make_sim(self, sid, name, version, initial, market, start, end, status, scope) -> dict:
+        strategy = dict(self.version(version))
+        strategy["market"] = market
+        strategy["initial"] = initial
+        dates = [d for d in self._dates(market) if start <= d <= end]
+        frames = {c: f for c, f in self.hfq.items() if self.symbols[c].market == market}
+        symbols = {c: s for c, s in self.symbols.items() if s.market == market}
+        stat = run_backtest(frames, symbols, strategy, dates) if len(dates) > 5 else None
+        alerts = []
+        if stat:
+            for rej in stat["broker_rejects"][-3:]:
+                alerts.append({"t": rej["d"], "lv": "warn", "m": f"{rej['c']} {rej['n']} {rej['r']}", "sim": sid, "name": name})
+        return {
+            "id": sid,
+            "name": name,
+            "version": version,
+            "market": market,
+            "initial": initial,
+            "status": status,
+            "scope": scope,
+            "start": start,
+            "end": end,
+            "stat": stat,
+            "alerts": alerts,
+        }
+
+    def _view_report(self, market: str, strategy: dict, stat: dict, pack: dict) -> dict:
+        rule = MARKETS[market]
+        alerts = []
+        passes = []
+        if stat["sharpe"] > 3 or stat["ann"] > 0.5 or (stat["mdd"] > -0.02 and stat["n_trades"] > 5):
+            alerts.append("收益、夏普或回撤同时极端，按过拟合清单提示复核")
+        if stat["n_trades"] < 30:
+            alerts.append(f"完整回合只有 {stat['n_trades']} 笔，胜率统计意义不足")
+        if pack.get("wf"):
+            bad = [row for row in pack["wf"] if row["tag"] == "失效"]
+            if len(bad) >= 2:
+                alerts.append(f"{len(pack['wf'])} 段里有 {len(bad)} 段失效，策略只在部分区间有效")
+        sens = pack.get("sens")
+        if sens and sens.get("plateau"):
+            passes.append("参数敏感性呈高原，不是单点尖峰")
+        elif sens:
+            alerts.append("参数敏感性出现尖峰，邻近参数表现下滑")
+        mc = pack.get("mc")
+        if mc and mc["paths"]:
+            if mc["positive"] >= 0.6:
+                passes.append(f"蒙特卡洛 {mc['paths']} 条路径中 {mc['positive']*100:.0f}% 期末仍盈利")
+            else:
+                alerts.append(f"蒙特卡洛只有 {mc['positive']*100:.0f}% 的路径盈利")
+        if stat["n_trades"] >= 8:
+            passes.append("单笔收益没有占满全部利润，能拆开看回合")
+        months = []
+        for year, row in monthly_returns(stat["dates"], stat["equity_raw"]):
+            months.append({"y": year, "v": [None if v is None else round(v, 1) for v in row]})
+        split = self._split_view(market, strategy, stat["dates"])
+        return {
+            "market": market,
+            "benchmark": rule.benchmark + "（样本等权代理）",
+            "ann": _pct(stat["ann"]),
+            "ann_cls": _cls(stat["ann"]),
+            "cum": f"累计 {_pct(stat['cum'])}",
+            "excess": _pct(stat["excess"]),
+            "excess_cls": _cls(stat["excess"]),
+            "bench": f"基准 {_pct(stat['bench_ann'])}",
+            "mdd": _pct(stat["mdd"], signed=False).replace("+", "−") if stat["mdd"] < 0 else "0.00%",
+            "mdd_note": f"持续 {stat['mdd_len']} 日 · 修复 {stat['recover']} 日 · {stat['mdd_count']} 次",
+            "vol": f"{stat['vol']*100:.1f}%",
+            "down_vol": f"下行 {stat['down_vol']*100:.1f}%",
+            "sharpe": f"{stat['sharpe']:.2f}",
+            "sharpe_note": "无风险利率 2.5%",
+            "sortino": f"{stat['sortino']:.2f}",
+            "calmar": f"Calmar {stat['calmar']:.2f}",
+            "alpha": f"{stat['alpha']*100:.2f}%",
+            "beta": f"{stat['beta']:.2f}",
+            "ir": f"IR {stat['ir']:.2f}",
+            "win": f"{stat['win_rate']*100:.1f}%",
+            "pl": f"{stat['pl']:.2f}",
+            "n": f"{stat['n_trades']} 笔",
+            "equity": [round(v, 3) for v in stat["equity"]],
+            "bench_equity": [round(v, 3) for v in stat["bench"]],
+            "dates": stat["dates"],
+            "months": months,
+            "alerts": alerts,
+            "passes": passes,
+            "split": split,
+            "wf": [
+                {"label": row["label"], "text": f"年化 {_pct(row['ann'])} · Sharpe {row['sharpe']:.2f}", "tag": row["tag"]}
+                for row in pack.get("wf") or []
+            ],
+            "sens": sens,
+            "mc": mc,
+            "hash": strategy["hash"],
+            "version": strategy["version"],
+        }
+
+    def _split_view(self, market: str, strategy: dict, dates: list[str]) -> dict:
+        if len(dates) < 80:
+            return {"rows": [], "veto": False, "note": "样本不足，不能做样本内外对照"}
+        cut = int(len(dates) * 0.7)
+        frames = {c: f for c, f in self.hfq.items() if self.symbols[c].market == market}
+        symbols = {c: s for c, s in self.symbols.items() if s.market == market}
+        left = run_backtest(frames, symbols, strategy, dates[:cut])
+        right = run_backtest(frames, symbols, strategy, dates[cut:])
+        def cell(stat, key, pct=False):
+            value = stat[key]
+            return _pct(value) if pct else f"{value:.2f}"
+        veto = right["sharpe"] < left["sharpe"] * 0.5 or abs(right["mdd"]) > abs(left["mdd"]) * 1.8
+        return {
+            "rows": [
+                ["年化收益", cell(left, "ann", True), cell(right, "ann", True), "衰减" if right["ann"] < left["ann"] * 0.6 else "接近"],
+                ["Sharpe", cell(left, "sharpe"), cell(right, "sharpe"), "腰斩" if left["sharpe"] > 0 and right["sharpe"] < left["sharpe"] * 0.5 else "可接受"],
+                ["最大回撤", _pct(left["mdd"]), _pct(right["mdd"]), "扩大" if abs(right["mdd"]) > abs(left["mdd"]) * 1.5 else "接近"],
+                ["回合数", str(left["n_trades"]), str(right["n_trades"]), "样本外偏少" if right["n_trades"] < 15 else "足够"],
+            ],
+            "veto": veto,
+            "note": "样本外 Sharpe 腰斩或回撤明显放大时，按一票否决提示，不把该版本当成可沿用结论。" if veto else "样本外没有触发一票否决。",
+            "inside": f"{dates[0]} ~ {dates[cut - 1]}",
+            "outside": f"{dates[cut]} ~ {dates[-1]}",
+        }
+
+    # ----- 页面快照 -----
+
+    def snapshot(self, market: str = "A") -> dict:
+        if market not in MARKETS:
+            market = "A"
+        home = self.screen_runs["f1"]
+        return {
+            "health": self._health_view(),
+            "home": self._home_view(home),
+            "watch": self._watch_rows(),
+            "quotes": self._quotes(),
+            "filters": self._filter_cards(),
+            "screens": {fid: self._screen_rows(fid) for fid in self.screen_runs},
+            "versions": self._version_rows(),
+            "report": self.report_pack[market]["view"],
+            "reports": {m: self.report_pack[m]["view"] for m in self.report_pack},
+            "trades": self._trades(market),
+            "rejects": self._rejects(market),
+            "sims": self._sim_cards(),
+            "notifs": self._notif_rows(),
+            "logs": self._all_logs(),
+            "inbox": self.inbox,
+            "unread": sum(1 for item in self.inbox if not item["read"]),
+            "symbols": [
+                {"c": s.code, "n": s.name, "m": s.market, "ind": s.industry}
+                for s in SYMBOLS
+            ],
+            "rules": self._rules(self.version("v3")),
+            "source": SOURCE,
+            "prompt": PROMPT_VERSION,
+        }
+
+    def _health_view(self) -> dict:
+        out = {}
+        for market, info in self.health.items():
+            out[market] = {
+                "date": info.get("as_of") or "—",
+                "state": info["state"],
+                "label": info["label"],
+                "detail": info["detail"],
+                "dot": info["dot"],
+                "source": SOURCE,
+            }
+        return out
+
+    def _home_view(self, run: dict) -> dict:
+        v3 = self.version("v3")
+        rows = []
+        sentiments = []
+        for row in run["rows"]:
+            rank = run["ranked"].get(row["code"])
+            if rank is None:
+                continue
+            series = self.series[row["code"]]
+            frame = self.qfq[row["code"]]
+            i = frame.by_date[row["date"]]
+            if row["sentiment"] is not None:
+                sentiments.append(1 if row["sentiment"] > 0 else 0)
+            rows.append({
+                "c": row["code"],
+                "n": row["name"],
+                "m": row["market"],
+                "ind": row["industry"],
+                "p": _px(row["close"]),
+                "ch": round(row["chg"], 2),
+                "hits": [[h.text, h.kind] for h in row["hits"]],
+                "r": rank["reason"],
+                "ev": " · ".join(rank["evidence"]),
+                "es": row["sentiment"],
+                "g": row["group"],
+                "note": row["note"],
+                "cur": MARKETS[row["market"]].currency,
+                "o": _px(frame.open[i]),
+                "h": _px(frame.high[i]),
+                "l": _px(frame.low[i]),
+                "vol": _vol_text(series.volume[i], row["market"]),
+                "amt": _amt_text(series.amount[i]),
+            })
+        pool = len(self.symbols)
+        hit = len(run["rows"])
+        pos = (sum(sentiments) / len(sentiments) * 100) if sentiments else None
+        return {
+            "filter": "金叉超卖反转",
+            "version": v3["version"],
+            "hash": v3["hash"],
+            "snapshot": run["at"],
+            "prompt": PROMPT_VERSION,
+            "mode": "本地契约排序",
+            "picked": len(rows),
+            "hit": hit,
+            "pool": pool,
+            "pool_label": f"研究样本 {pool} 只",
+            "sentiment_pos": None if pos is None else round(pos, 1),
+            "elapsed_ms": run["elapsed_ms"],
+            "rows": rows,
+        }
+
+    def _watch_rows(self) -> list[dict]:
+        rows = []
+        for code, meta in self.watch.items():
+            symbol = self.symbols[code]
+            frame = self.qfq[code]
+            as_of = self.health[symbol.market].get("screen_date")
+            i = frame.by_date.get(as_of) if as_of else len(frame.close) - 1
+            if i is None or i <= 0:
+                continue
+            prev = frame.close[i - 1]
+            chg = (frame.close[i] / prev - 1) * 100 if prev else 0
+            rows.append({
+                "c": code,
+                "n": symbol.name,
+                "m": symbol.market,
+                "ind": symbol.industry,
+                "p": _px(frame.close[i]),
+                "ch": round(chg, 2),
+                "es": symbol.sentiment,
+                "g": meta["group"],
+                "note": meta["note"],
+                "cur": MARKETS[symbol.market].currency,
+                "star": meta["star"],
+                "o": _px(frame.open[i]),
+                "h": _px(frame.high[i]),
+                "l": _px(frame.low[i]),
+                "vol": _vol_text(self.series[code].volume[i], symbol.market),
+                "amt": _amt_text(self.series[code].amount[i]),
+                "date": frame.dates[i],
+            })
+        return rows
+
+    def _quotes(self) -> dict:
+        out = {}
+        for code, frame in self.qfq.items():
+            symbol = self.symbols[code]
+            start = max(0, len(frame.close) - 96)
+            bars = []
+            for i in range(start, len(frame.close)):
+                bars.append({
+                    "d": frame.dates[i],
+                    "o": round(frame.open[i], 4),
+                    "h": round(frame.high[i], 4),
+                    "l": round(frame.low[i], 4),
+                    "c": round(frame.close[i], 4),
+                    "v": frame.volume[i],
+                    "ma5": _num(frame.ma[5][i]),
+                    "ma10": _num(frame.ma[10][i]),
+                    "ma20": _num(frame.ma[20][i]),
+                    "dif": _num(frame.dif[i]),
+                    "dea": _num(frame.dea[i]),
+                    "hist": _num(frame.hist[i]),
+                    "rsi6": _num(frame.rsi[6][i]),
+                    "rsi14": _num(frame.rsi[14][i]),
+                })
+            out[code] = {
+                "bars": bars,
+                "news": self._news(symbol, frame.dates[-1]),
+                "sentiment": None if symbol.sentiment is None else {
+                    "score": symbol.sentiment,
+                    "pos": 3 if symbol.sentiment > 20 else (1 if symbol.sentiment > 0 else 0),
+                    "neu": 1 if symbol.sentiment is not None else 0,
+                    "neg": 1 if symbol.sentiment < 0 else 0,
+                },
+                "ind": {
+                    "rsi6": _num(frame.rsi[6][-1]),
+                    "rsi14": _num(frame.rsi[14][-1]),
+                    "dif": _num(frame.dif[-1]),
+                    "dea": _num(frame.dea[-1]),
+                    "ma5": _num(frame.ma[5][-1]),
+                    "ma20": _num(frame.ma[20][-1]),
+                    "vr": _num(frame.vr[-1]),
+                },
+            }
+        return out
+
+    def _news(self, symbol, as_of: str) -> list[dict]:
+        if symbol.market != "A" or symbol.sentiment is None:
+            return []
+        titles = [
+            (f"{symbol.name}回购进展公告", "交易所公告"),
+            (f"{symbol.name}渠道与动销更新", "财联社"),
+            (f"{symbol.name}近 5 日资金流向", "证券时报"),
+        ]
+        return [{"s": src, "t": title, "time": as_of[5:] + " 18:00", "k": "a"} for title, src in titles]
+
+    def _filter_cards(self) -> list[dict]:
+        cards = []
+        for flt in self.filters:
+            run = self.screen_runs[flt["id"]]
+            cards.append({
+                "id": flt["id"],
+                "name": flt["name"],
+                "cond": self._cond_text(flt["entry"]),
+                "scope": flt["scope"],
+                "last": run["at"],
+                "n": len(run["rows"]),
+                "sched": flt["sched"],
+                "src": flt["src"],
+                "run": f"命中 {len(run['rows'])} · 排序 {len(run['ranked'])}",
+            })
+        return cards
+
+    def _screen_rows(self, fid: str) -> list[dict]:
+        run = self.screen_runs[fid]
+        rows = []
+        for row in run["rows"]:
+            rows.append({
+                "c": row["code"],
+                "n": row["name"],
+                "m": row["market"],
+                "ind": row["industry"],
+                "p": _px(row["close"]),
+                "ch": round(row["chg"], 2),
+                "hits": [[h.text, h.kind] for h in row["hits"]],
+                "date": row["date"],
+                "g": row["group"],
+                "cur": MARKETS[row["market"]].currency,
+                "es": row["sentiment"],
+            })
+        return rows
+
+    def _version_rows(self) -> list[dict]:
+        rows = []
+        for i, item in enumerate(self.versions):
+            rows.append({
+                "v": item["version"],
+                "t": "2026-12-14 18:20" if item["version"] == "v3" else ("2026-12-08 11:02" if item["version"] == "v2" else "2026-12-01 20:41"),
+                "d": item["note"],
+                "h": item["hash"],
+                "cur": i == 0,
+                "res": 1,
+            })
+        return rows
+
+    def _rules(self, strategy: dict) -> list[dict]:
+        entry = " ".join(self._cond_text(strategy["entry"]).split(" 且 "))
+        return [
+            {"k": "入场", "n": "与筛选器同源", "items": [[self._cond_text([c]), "p"] for c in strategy["entry"]]},
+            {"k": "出场", "n": "止盈 / 止损 / 时间", "items": [[f"止损 −{strategy['stop']*100:.0f}%", "t"], [f"止盈 +{strategy['take']*100:.0f}%", "t"], [f"持有 {strategy['hold']} 交易日", "t"]]},
+            {"k": "持仓", "n": "按市场规则", "items": [[f"单票 ≤ {strategy['max_weight']*100:.0f}%", "t"], [f"最多 {strategy['max_names']} 只", "t"]]},
+            {"k": "风控", "n": "连亏冻结", "items": [[f"连亏 {strategy['loss_freeze'][0]} 次冻结 {strategy['loss_freeze'][1]} 日", "t"]]},
+            {"k": "成本", "n": "策略层", "items": [["佣金 + 印花税（按市场）", "t"], ["滑点 5 bps", "t"]]},
+            {"k": "目标", "n": entry[:18], "items": [["最大回撤容忍 15%", "t"]]},
+        ]
+
+    def _trades(self, market: str) -> list[dict]:
+        stat = self.report_pack[market]["stat"]
+        rows = []
+        for trade in stat["broker_trades"][-8:]:
+            rows.append({
+                "d": trade["d"],
+                "c": trade["c"],
+                "n": trade["n"],
+                "dir": trade["dir"],
+                "p": _px(trade["p"]),
+                "q": f"{trade['q']:,} 股",
+                "amt": _px(trade["amt"]),
+                "ver": trade["ver"],
+            })
+        return rows
+
+    def _rejects(self, market: str) -> list[dict]:
+        stat = self.report_pack[market]["stat"]
+        rows = []
+        for rej in stat["broker_rejects"][-6:]:
+            rows.append({"d": rej["d"], "c": rej["c"], "n": rej["n"], "p": _px(rej["p"]) if rej["p"] else "—", "r": rej["r"]})
+        return rows
+
+    def _sim_cards(self) -> list[dict]:
+        cards = []
+        for sim in self.sims:
+            cards.append(self._sim_card(sim))
+        return cards
+
+    def _sim_card(self, sim: dict) -> dict:
+        stat = sim.get("stat")
+        initial = sim["initial"]
+        if not stat:
+            final = sim.get("cash", initial)
+            trades = []
+            equity = [100]
+            bench = [100]
+            cash, positions = initial, []
+        else:
+            trades = stat["broker_trades"][-6:]
+            equity = stat["equity"]
+            bench = stat["bench"]
+            cash, positions = _positions_from_trades(stat["broker_trades"], initial)
+        final = cash
+        if stat:
+            for pos in positions:
+                frame = self.hfq[pos["c"]]
+                pos["now"] = frame.close[-1]
+                pos["mv"] = pos["shares"] * pos["now"]
+                final += pos["mv"]
+                pos["pl"] = pos["mv"] - pos["cost"]
+        ret = final / initial - 1 if initial else 0
+        hold_mv = sum(p["mv"] for p in positions) if positions else 0
+        float_pl = sum(p["pl"] for p in positions) if positions else 0
+        today = 0
+        if stat and len(stat["equity_raw"]) >= 2:
+            today = stat["equity_raw"][-1] - stat["equity_raw"][-2]
+        version = self.version(sim["version"])
+        return {
+            "id": sim["id"],
+            "name": sim["name"],
+            "v": sim["version"],
+            "ver": f"{sim['version']} · {version['hash']}",
+            "cap": _wan(initial).replace(" 万", " 万") if initial >= 10000 else _px(initial),
+            "cap_raw": initial,
+            "eq": _px(final),
+            "eqw": _wan(final),
+            "pnl": _pct(ret),
+            "eqv": round(final / initial, 4),
+            "fl": _signed_money(float_pl),
+            "rl": _signed_money((final - initial) - float_pl),
+            "flp": _pct(float_pl / initial) if initial else "0.00%",
+            "cash": _px(cash),
+            "cashw": _wan(cash),
+            "cashpct": f"{(cash / final * 100) if final else 0:.1f}%",
+            "holdmv": _wan(hold_mv),
+            "holdpct": f"{(hold_mv / final * 100) if final else 0:.1f}%",
+            "pos": f"{len(positions)} 只",
+            "today": _signed_money(today),
+            "todayp": _pct(today / final) if final else "0.00%",
+            "exp": f"{(stat['bench'][-1] / 100) if stat else 1:.4f}",
+            "drift": _pct((final / initial) - ((stat['bench'][-1] / 100) if stat else 1)),
+            "scope": sim["scope"],
+            "st": sim["status"],
+            "next": "下一交易日收盘后" if sim["status"] == "运行中" else "—",
+            "hb": "刚刚",
+            "wn": len(sim.get("alerts") or []),
+            "equity": [round(v, 3) for v in equity],
+            "bench": [round(v, 3) for v in bench],
+            "positions": [
+                {
+                    "c": p["c"],
+                    "n": p["n"],
+                    "q": f"{p['shares']:,}",
+                    "av": _px(p["cost"] / p["shares"]),
+                    "now": _px(p["now"]),
+                    "mv": _px(p["mv"]),
+                    "pl": _signed_money(p["pl"]),
+                    "pct": f"{p['mv'] / final * 100:.1f}%" if final else "—",
+                    "td": "持有",
+                }
+                for p in positions
+            ],
+            "orders": [
+                {
+                    "t": t["d"][5:],
+                    "c": t["c"],
+                    "n": t["n"],
+                    "side": t["dir"],
+                    "p": _px(t["p"]),
+                    "q": f"{t['q']:,}",
+                    "st": "已成交",
+                    "k": "g",
+                }
+                for t in trades
+            ],
+            "logs": (stat or {}).get("logs") or ["实例尚无成交"],
+            "alerts": sim.get("alerts") or [],
+        }
+
+    def _notif_rows(self) -> list[dict]:
+        rows = []
+        for note in self.notifications:
+            rows.append({
+                "id": note["id"],
+                "obj": note["obj"],
+                "cond": note["cond"],
+                "ch": note["ch"],
+                "st": note["st"],
+                "last": note["last"],
+                "next": note["next"],
+                "hits": note["hits"],
+                "src": note["src"],
+                "why": note.get("why") or "",
+                "snapshot": note.get("snapshot"),
+                "logs": list(reversed(note["logs"][-8:])),
+            })
+        return rows
+
+    def _all_logs(self) -> list[dict]:
+        logs = []
+        for note in self.notifications:
+            logs.extend(note["logs"][-3:])
+        logs.sort(key=lambda item: item["t"], reverse=True)
+        return logs[:12]
+
+    def analyze(self, code: str) -> dict:
+        symbol = self.symbols[code]
+        frame = self.qfq[code]
+        quote = self._quotes()[code]
+        ind = quote["ind"]
+        bits = [f"收盘 {_px(frame.close[-1])}"]
+        if ind["rsi6"] is not None:
+            bits.append(f"RSI(6)={ind['rsi6']:.1f}")
+        if ind["ma5"] is not None and ind["ma20"] is not None:
+            bits.append(f"MA5={ind['ma5']:.2f}，MA20={ind['ma20']:.2f}")
+        if ind["dif"] is not None and ind["dea"] is not None:
+            bits.append(f"DIF={ind['dif']:.2f}，DEA={ind['dea']:.2f}")
+        if symbol.market != "A" or symbol.sentiment is None:
+            sent = "舆情未接入或暂无舆情，情绪分显示 —，不用 0 代替，也不借用其他市场的新闻。"
+        else:
+            sent = f"情绪分 {symbol.sentiment:.0f}，原文见右侧列表。"
+        text = f"截至 {frame.dates[-1]}，{symbol.name}（{code}）" + "，".join(bits) + "。" + sent
+        return {
+            "text": text,
+            "skill": "技术面复盘 v1.4",
+            "date": frame.dates[-1],
+            "source": SOURCE,
+            "disclaimer": "AI 生成，仅供研究辅助，不构成投资建议。",
+        }
+
+    def add_watch(self, code: str, group: str = "观察池") -> None:
+        if code not in self.symbols:
+            raise KeyError(code)
+        self.watch[code] = {"group": group, "note": "", "star": False}
+        self.refresh_screens()
+
+    def remove_watch(self, code: str) -> None:
+        self.watch.pop(code, None)
+        self.refresh_screens()
+
+    def set_notify_status(self, nid: str, action: str) -> dict:
+        note = next(item for item in self.notifications if item["id"] == nid)
+        if action == "pause":
+            note["st"] = "暂停"
+            note["next"] = "—"
+        elif action == "rearm":
+            if note["st"] == "失效":
+                raise ValueError("失效条件不能重新武装")
+            note["st"] = "已重新武装"
+            note["next"] = "下一交易日收盘后"
+            note["snapshot"] = None
+        elif action == "check":
+            if note["st"] in ("启用", "已重新武装"):
+                symbol = self.symbols[note["code"]]
+                as_of = self.health[symbol.market].get("screen_date")
+                if as_of:
+                    self._check_one(note, as_of)
+        return note
+
+    def create_sim(self, name: str, version: str, initial: float, market: str) -> dict:
+        running = sum(1 for sim in self.sims if sim["status"] == "运行中")
+        if running >= 5:
+            raise ValueError("运行中的模拟盘已达 5 个上限")
+        if initial < 10000:
+            raise ValueError("初始资金下限 1 万")
+        dates = self._dates(market)
+        sid = f"sim-{len(self.sims)+1:02d}"
+        sim = self._make_sim(sid, name.strip()[:40] or "未命名", version, initial, market, dates[-40], dates[-1], "运行中", "全市场样本")
+        self.sims.insert(0, sim)
+        return sim
+
+
+def _num(value):
+    if value is None:
+        return None
+    return round(float(value), 4)
+
+
+def _signed_money(value: float) -> str:
+    sign = "+" if value > 0 else ("-" if value < 0 else "")
+    return f"{sign}{_px(abs(value))}" if value != 0 else "0"
+
+
+def _positions_from_trades(trades: list[dict] | None, initial: float) -> tuple[float, list[dict]]:
+    if not trades:
+        return initial, []
+    cash = initial
+    book: dict[str, dict] = {}
+    for trade in trades:
+        code = trade["c"]
+        fee = float(trade.get("fee") or 0)
+        if trade["dir"] == "买入":
+            cash -= trade["amt"] + fee
+            held = book.setdefault(code, {"c": code, "n": trade["n"], "shares": 0, "cost": 0.0})
+            held["shares"] += trade["q"]
+            held["cost"] += trade["amt"] + fee
+        else:
+            cash += trade["amt"] - fee
+            held = book.get(code)
+            if not held or held["shares"] <= 0:
+                continue
+            portion = min(1.0, trade["q"] / held["shares"])
+            held["cost"] -= held["cost"] * portion
+            held["shares"] -= trade["q"]
+            if held["shares"] <= 0:
+                book.pop(code, None)
+    return round(cash, 2), list(book.values())
