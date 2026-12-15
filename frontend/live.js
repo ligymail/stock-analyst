@@ -20,7 +20,8 @@ function applyReport(R) {
 
 function applyLive(snap) {
   window.LIVE_ON = true;
-  window.DATA_TAG = "本地样本";
+  window.DATA_TAG = (snap.source && snap.source.indexOf("Tushare") >= 0) ? "Tushare Pro" : "本地样本";
+  window.DATA_NOTE = (snap.source && snap.source.indexOf("Tushare") >= 0) ? "Tushare Pro 日线 · 非盘中实时" : "本地样本实算 · 非交易所实时";
   HEALTH = snap.health;
   HOME = snap.home;
   HOME_ROWS = snap.home.rows;
@@ -597,10 +598,49 @@ function bootAnalyst() {
     }
     var create = e.target.closest("#createSim");
     if (create) {
-      postJSON("/api/sim", { name: "新建模拟盘", version: "v3", initial: 1000000, market: mkt }).then(function () {
-        simTab = "list";
-        return reloadSnap();
-      }).catch(function () {});
+      var err = document.getElementById("simCreateErr");
+      var nameEl = document.getElementById("simName");
+      var verEl = document.getElementById("simVersion");
+      var initEl = document.getElementById("simInitial");
+      var scopeEl = document.getElementById("simScope");
+      var marketEl = document.getElementById("simMarket");
+      var body = {
+        name: nameEl ? nameEl.value : "新建模拟盘",
+        version: verEl ? verEl.value : "v3",
+        initial: initEl ? Number(initEl.value) : 1000000,
+        market: marketEl ? marketEl.value : mkt,
+        scope: scopeEl ? scopeEl.value : "全市场样本",
+        commission: Number((document.getElementById("simCommission") || {}).value || 0.00025),
+        min_commission: Number((document.getElementById("simMinCommission") || {}).value || 5),
+        stamp_sell: Number((document.getElementById("simStampSell") || {}).value || 0.0005),
+        stamp_buy: 0,
+        slippage: Number((document.getElementById("simSlippage") || {}).value || 0.0005)
+      };
+      create.disabled = true;
+      fetch("/api/sim", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      }).then(function (r) {
+        return r.json().then(function (data) { return { ok: r.ok, status: r.status, data: data }; });
+      }).then(function (res) {
+        create.disabled = false;
+        if (res.status === 401) { location.reload(); return; }
+        if (!res.ok) {
+          if (err) err.textContent = (res.data && res.data.detail) || "创建失败";
+          return;
+        }
+        if (err) err.textContent = "";
+        applyLive(res.data);
+        simTab = "detail";
+        simSel = 0;
+        syncNav();
+        render();
+      }).catch(function () {
+        create.disabled = false;
+        if (err) err.textContent = "创建失败";
+      });
+      return;
     }
   });
   fetch("/api/bootstrap?market=" + encodeURIComponent(mkt))

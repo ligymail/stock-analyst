@@ -94,3 +94,9 @@ def save_user_state(user_id: int, state: dict) -> None:
             "INSERT INTO user_state (user_id, body) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET body = excluded.body",
             (user_id, body),
         )
+
+
+def list_user_ids() -> list[int]:
+    with connect() as conn:
+        rows = conn.execute("SELECT user_id FROM user_state ORDER BY user_id").fetchall()
+    return [int(row["user_id"]) for row in rows]

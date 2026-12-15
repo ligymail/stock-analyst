@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import threading
 import time
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
@@ -20,7 +21,8 @@ from backend.engines import (
     sensitivity,
     walk_forward,
 )
-from backend.markets import MARKETS, resolve_trading_day
+from backend.markets import MARKETS, cost_params, resolve_trading_day
+from backend import tushare_client
 from backend.universe import SYMBOLS, build_universe, last_signal_ok
 
 PROMPT_VERSION = "v1.3"
@@ -123,14 +125,33 @@ class World:
         self.now = now.astimezone(tz) if now else datetime.now(tz)
         self.health = {m: resolve_trading_day(m, self.now) for m in MARKETS}
         end = self._sample_end()
-        self.series = build_universe(end)
+        local = build_universe(end)
+        self.series = dict(local)
+        self.source = SOURCE
+        self.feed_errors: list[str] = []
+        if tushare_client.token():
+            # 启动时只用已缓存的 Tushare 日线，避免接口频控拖死进程；缺票保留本地样本。
+            start = "2024-01-02"
+            remote, errors = tushare_client.load_universe(start, end.isoformat(), cache_only=True)
+            self.feed_errors = errors
+            if remote:
+                self.series.update(remote)
+                self.source = "Tushare Pro"
+            # 后台慢慢补齐未缓存标的，补完后刷新帧与筛选，不挡首屏。
+            threading.Thread(
+                target=self._refresh_tushare,
+                args=(start, end.isoformat()),
+                daemon=True,
+                name="tushare-refresh",
+            ).start()
         self.symbols = {s.code: s for s in SYMBOLS}
         self.qfq = {code: make_frame(series, "qfq") for code, series in self.series.items()}
         self.hfq = {code: make_frame(series, "hfq") for code, series in self.series.items()}
-        for series in self.series.values():
-            ok, value = last_signal_ok(series)
-            if series.symbol.pattern == "oversold" and not ok:
-                raise RuntimeError(f"{series.symbol.code} 末日信号未成立 RSI={value}")
+        if self.source != "Tushare Pro":
+            for series in self.series.values():
+                ok, value = last_signal_ok(series)
+                if series.symbol.pattern == "oversold" and not ok:
+                    raise RuntimeError(f"{series.symbol.code} 末日信号未成立 RSI={value}")
         self.versions = default_versions()
         self.models: list[dict] = []
         self.watch = {
@@ -160,6 +181,26 @@ class World:
             if info.get("as_of"):
                 days.append(date.fromisoformat(info["as_of"]))
         return max(days) if days else self.now.date()
+
+    def _refresh_tushare(self, start: str, end: str) -> None:
+        try:
+            remote, errors = tushare_client.load_universe(start, end, cache_only=False)
+        except Exception as exc:  # noqa: BLE001
+            self.feed_errors = [str(exc)]
+            return
+        if not remote:
+            self.feed_errors = errors
+            return
+        self.series.update(remote)
+        self.source = "Tushare Pro"
+        self.feed_errors = errors
+        self.qfq = {code: make_frame(series, "qfq") for code, series in self.series.items()}
+        self.hfq = {code: make_frame(series, "hfq") for code, series in self.series.items()}
+        self.alt_reports.clear()
+        self.report_pack.clear()
+        for market in ("A", "HK", "US"):
+            self._ensure_report(market, diagnostics=(market == "A"))
+        self.refresh_screens()
 
     def version(self, name: str) -> dict:
         for item in list(self.versions) + list(self.models):
@@ -441,14 +482,21 @@ class World:
             },
         ]
 
-    def _make_sim(self, sid, name, version, initial, market, start, end, status, scope) -> dict:
+    def _make_sim(self, sid, name, version, initial, market, start, end, status, scope, costs: dict | None = None) -> dict:
         strategy = dict(self.version(version))
         strategy["market"] = market
         strategy["initial"] = initial
+        costs = cost_params(market, costs)
+        strategy.update(costs)
         dates = [d for d in self._dates(market) if start <= d <= end]
-        frames = {c: f for c, f in self.hfq.items() if self.symbols[c].market == market}
-        symbols = {c: s for c, s in self.symbols.items() if s.market == market}
-        stat = run_backtest(frames, symbols, strategy, dates) if len(dates) > 5 else None
+        if scope == "自选股":
+            codes = {code for code, meta in self.watch.items() if self.symbols.get(code) and self.symbols[code].market == market}
+            frames = {c: f for c, f in self.hfq.items() if c in codes}
+            symbols = {c: s for c, s in self.symbols.items() if c in codes}
+        else:
+            frames = {c: f for c, f in self.hfq.items() if self.symbols[c].market == market}
+            symbols = {c: s for c, s in self.symbols.items() if s.market == market}
+        stat = run_backtest(frames, symbols, strategy, dates) if len(dates) > 5 and frames else None
         alerts = []
         if stat:
             for rej in stat["broker_rejects"][-3:]:
@@ -463,6 +511,8 @@ class World:
             "scope": scope,
             "start": start,
             "end": end,
+            "costs": costs,
+            "last_run": self.now.strftime("%Y-%m-%d %H:%M"),
             "stat": stat,
             "alerts": alerts,
         }
@@ -590,8 +640,9 @@ class World:
                 for s in SYMBOLS
             ],
             "rules": self._rules(self.version("v3")),
-            "source": SOURCE,
+            "source": self.source,
             "prompt": PROMPT_VERSION,
+            "feed_errors": self.feed_errors[:12],
         }
 
     def _health_view(self) -> dict:
@@ -603,7 +654,7 @@ class World:
                 "label": info["label"],
                 "detail": info["detail"],
                 "dot": info["dot"],
-                "source": SOURCE,
+                "source": self.source,
             }
         return out
 
@@ -849,14 +900,18 @@ class World:
         if not stat:
             final = sim.get("cash", initial)
             trades = []
+            rejects = []
             equity = [100]
             bench = [100]
             cash, positions = initial, []
+            as_of = self.health.get(sim["market"], {}).get("as_of") or "—"
         else:
-            trades = stat["broker_trades"][-6:]
+            trades = list(stat["broker_trades"])
+            rejects = list(stat.get("broker_rejects") or [])
             equity = stat["equity"]
             bench = stat["bench"]
             cash, positions = _positions_from_trades(stat["broker_trades"], initial)
+            as_of = (stat.get("dates") or [None])[-1] or (trades[-1]["d"] if trades else "—")
         final = cash
         if stat:
             for pos in positions:
@@ -865,6 +920,7 @@ class World:
                 pos["mv"] = pos["shares"] * pos["now"]
                 final += pos["mv"]
                 pos["pl"] = pos["mv"] - pos["cost"]
+                pos["as_of"] = frame.dates[-1]
         ret = final / initial - 1 if initial else 0
         hold_mv = sum(p["mv"] for p in positions) if positions else 0
         float_pl = sum(p["pl"] for p in positions) if positions else 0
@@ -872,6 +928,33 @@ class World:
         if stat and len(stat["equity_raw"]) >= 2:
             today = stat["equity_raw"][-1] - stat["equity_raw"][-2]
         version = self.version(sim["version"])
+        order_rows = []
+        for t in reversed(trades):
+            order_rows.append({
+                "t": t["d"],
+                "c": t["c"],
+                "n": t["n"],
+                "side": t["dir"],
+                "p": _px(t["p"]),
+                "q": f"{t['q']:,}",
+                "amt": _px(t.get("amt") or (t["p"] * t["q"])),
+                "fee": _px(float(t.get("fee") or 0)),
+                "st": "已成交",
+                "k": "g",
+            })
+        for rej in reversed(rejects[-40:]):
+            order_rows.append({
+                "t": rej.get("d") or "—",
+                "c": rej.get("c") or "—",
+                "n": rej.get("n") or "—",
+                "side": "委托",
+                "p": _px(float(rej["p"])) if rej.get("p") is not None else "—",
+                "q": "—",
+                "amt": "—",
+                "fee": "—",
+                "st": rej.get("r") or "未成交",
+                "k": "a",
+            })
         return {
             "id": sim["id"],
             "name": sim["name"],
@@ -898,9 +981,15 @@ class World:
             "drift": _pct((final / initial) - ((stat['bench'][-1] / 100) if stat else 1)),
             "scope": sim["scope"],
             "st": sim["status"],
-            "next": "下一交易日收盘后" if sim["status"] == "运行中" else "—",
-            "hb": "刚刚",
+            "next": "下一交易日收盘后自动执行" if sim["status"] == "运行中" else "—",
+            "hb": sim.get("last_run") or "刚刚",
             "wn": len(sim.get("alerts") or []),
+            "as_of": as_of,
+            "costs": sim.get("costs") or cost_params(sim["market"]),
+            "cost_note": _cost_note(sim.get("costs") or cost_params(sim["market"])),
+            "last_run": sim.get("last_run") or "—",
+            "trade_n": len(trades),
+            "reject_n": len(rejects),
             "equity": [round(v, 3) for v in equity],
             "bench": [round(v, 3) for v in bench],
             "positions": [
@@ -914,22 +1003,11 @@ class World:
                     "pl": _signed_money(p["pl"]),
                     "pct": f"{p['mv'] / final * 100:.1f}%" if final else "—",
                     "td": "持有",
+                    "as_of": p.get("as_of") or as_of,
                 }
                 for p in positions
             ],
-            "orders": [
-                {
-                    "t": t["d"][5:],
-                    "c": t["c"],
-                    "n": t["n"],
-                    "side": t["dir"],
-                    "p": _px(t["p"]),
-                    "q": f"{t['q']:,}",
-                    "st": "已成交",
-                    "k": "g",
-                }
-                for t in trades
-            ],
+            "orders": order_rows,
             "logs": (stat or {}).get("logs") or ["没有连亏冻结记录"],
             "alerts": sim.get("alerts") or [],
         }
@@ -963,7 +1041,12 @@ class World:
     def export_state(self) -> dict:
         sims = []
         for sim in self.sims:
-            sims.append({key: sim[key] for key in ("id", "name", "version", "market", "initial", "status", "scope", "start", "end")})
+            row = {key: sim[key] for key in ("id", "name", "version", "market", "initial", "status", "scope", "start", "end")}
+            if sim.get("costs"):
+                row["costs"] = sim["costs"]
+            if sim.get("last_run"):
+                row["last_run"] = sim["last_run"]
+            sims.append(row)
         return {
             "watch": self.watch,
             "notifications": self.notifications,
@@ -1016,7 +1099,10 @@ class World:
                     spec.get("end") or self._dates(spec["market"])[-1],
                     spec.get("status") or "运行中",
                     spec.get("scope") or "全市场样本",
+                    costs=spec.get("costs"),
                 )
+                if spec.get("last_run"):
+                    sim["last_run"] = str(spec["last_run"])[:32]
                 rebuilt.append(sim)
             if rebuilt:
                 self.sims = rebuilt
@@ -1108,7 +1194,7 @@ class World:
             "text": text,
             "skill": "技术面复盘 v1.4",
             "date": frame.dates[-1],
-            "source": SOURCE,
+            "source": self.source,
             "disclaimer": "AI 生成，仅供研究辅助，不构成投资建议。",
         }
 
@@ -1143,17 +1229,79 @@ class World:
                     self._check_one(note, as_of)
         return note
 
-    def create_sim(self, name: str, version: str, initial: float, market: str) -> dict:
+    def create_sim(
+        self,
+        name: str,
+        version: str,
+        initial: float,
+        market: str,
+        scope: str = "全市场样本",
+        costs: dict | None = None,
+    ) -> dict:
         running = sum(1 for sim in self.sims if sim["status"] == "运行中")
         if running >= 5:
             raise ValueError("运行中的模拟盘已达 5 个上限")
         if initial < 10000:
             raise ValueError("初始资金下限 1 万")
+        self.version(version)
+        if scope not in ("全市场样本", "自选股"):
+            scope = "全市场样本"
         dates = self._dates(market)
+        if len(dates) < 10:
+            raise ValueError("样本交易日不足，无法启动")
         sid = f"sim-{len(self.sims)+1:02d}"
-        sim = self._make_sim(sid, name.strip()[:40] or "未命名", version, initial, market, dates[-40], dates[-1], "运行中", "全市场样本")
+        sim = self._make_sim(
+            sid,
+            name.strip()[:40] or "未命名",
+            version,
+            initial,
+            market,
+            dates[-40],
+            dates[-1],
+            "运行中",
+            scope,
+            costs=costs,
+        )
         self.sims.insert(0, sim)
         return sim
+
+    def tick_sims(self) -> int:
+        """把运行中的模拟盘推进到最新交易日，供后台定时任务调用。"""
+        changed = 0
+        for index, sim in enumerate(list(self.sims)):
+            if sim.get("status") != "运行中":
+                continue
+            market = sim.get("market") or "A"
+            dates = self._dates(market)
+            if len(dates) < 10:
+                continue
+            latest = dates[-1]
+            if sim.get("end") == latest and sim.get("stat"):
+                sim["last_run"] = self.now.strftime("%Y-%m-%d %H:%M")
+                continue
+            start = sim.get("start") or dates[-40]
+            rebuilt = self._make_sim(
+                sim["id"],
+                sim.get("name") or "未命名",
+                sim["version"],
+                float(sim.get("initial") or 100000),
+                market,
+                start,
+                latest,
+                "运行中",
+                sim.get("scope") or "全市场样本",
+                costs=sim.get("costs"),
+            )
+            self.sims[index] = rebuilt
+            changed += 1
+        return changed
+
+
+def _cost_note(costs: dict) -> str:
+    commission = float(costs.get("commission") or 0) * 10000
+    slip = float(costs.get("slippage") or 0) * 10000
+    stamp = float(costs.get("stamp_sell") or 0) * 1000
+    return f"佣金万{commission:g} · 印花千{stamp:g} · 滑点{slip:g}bps"
 
 
 def _num(value):

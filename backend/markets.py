@@ -325,11 +325,28 @@ def limit_pct(market: str, code: str) -> float:
     return rule.default_limit
 
 
-def trade_cost(market: str, notional: float, side: str) -> float:
-    """佣金（含最低额）+ 印花税。滑点体现在成交价，不在这里重复扣。"""
+def cost_params(market: str, overrides: dict | None = None) -> dict:
+    """市场默认成本，可被模拟盘/策略覆盖。"""
     rule = MARKETS[market]
+    out = {
+        "commission": rule.commission,
+        "min_commission": rule.min_commission,
+        "stamp_buy": rule.stamp_buy,
+        "stamp_sell": rule.stamp_sell,
+        "slippage": rule.slippage,
+    }
+    if overrides:
+        for key in out:
+            if key in overrides and overrides[key] is not None:
+                out[key] = float(overrides[key])
+    return out
+
+
+def trade_cost(market: str, notional: float, side: str, overrides: dict | None = None) -> float:
+    """佣金（含最低额）+ 印花税。滑点体现在成交价，不在这里重复扣。"""
+    params = cost_params(market, overrides)
     if notional < 0:
         raise ValueError("notional must be >= 0")
-    commission = max(rule.min_commission, notional * rule.commission)
-    stamp_rate = rule.stamp_buy if side == "buy" else rule.stamp_sell
+    commission = max(params["min_commission"], notional * params["commission"])
+    stamp_rate = params["stamp_buy"] if side == "buy" else params["stamp_sell"]
     return round(commission + notional * stamp_rate, 2)

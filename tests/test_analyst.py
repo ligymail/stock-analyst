@@ -183,6 +183,46 @@ class AnalystTest(unittest.TestCase):
         self.assertAlmostEqual(raw_close[-1], qfq_close[-1], places=2)
         self.assertNotAlmostEqual(raw_close[10], qfq_close[10], places=2)
 
+    def test_tushare_code_map_and_fallback_without_token(self):
+        from backend import tushare_client
+        from backend.universe import SYMBOLS
+
+        a = next(s for s in SYMBOLS if s.code == "600519")
+        hk = next(s for s in SYMBOLS if s.code == "01810")
+        us = next(s for s in SYMBOLS if s.code == "AAPL")
+        self.assertEqual(tushare_client.ts_code(a), "600519.SH")
+        self.assertEqual(tushare_client.ts_code(hk), "01810.HK")
+        self.assertEqual(tushare_client.ts_code(us), "AAPL")
+        self.assertEqual(self.world.source, "本地研究样本")
+        self.assertTrue(any(s.code == "SPCX" for s in SYMBOLS))
+
+    def test_sim_detail_lists_every_trade_and_assets(self):
+        card = next(row for row in self.world.snapshot()["sims"] if row.get("trade_n", 0) > 0)
+        self.assertGreaterEqual(card["trade_n"], 1)
+        self.assertEqual(len([row for row in card["orders"] if row["st"] == "已成交"]), card["trade_n"])
+        self.assertIn("as_of", card)
+        self.assertTrue(card["eq"])
+        self.assertTrue(card["cash"])
+        self.assertIn("amt", card["orders"][0])
+        self.assertIn("fee", card["orders"][0])
+
+    def test_create_sim_with_model_and_costs_and_tick(self):
+        from backend.markets import cost_params
+
+        costs = cost_params("A", {"commission": 0.0003, "slippage": 0.001})
+        sim = self.world.create_sim("成本试跑", "v2", 200000, "A", "全市场样本", costs)
+        self.assertEqual(sim["version"], "v2")
+        self.assertAlmostEqual(sim["costs"]["commission"], 0.0003)
+        self.assertAlmostEqual(sim["costs"]["slippage"], 0.001)
+        card = next(row for row in self.world.snapshot()["sims"] if row["id"] == sim["id"])
+        self.assertIn("万3", card["cost_note"])
+        # 已是最新交易日时 tick 不强制重建，但应更新 last_run
+        before = sim["end"]
+        self.world.tick_sims()
+        again = next(item for item in self.world.sims if item["id"] == sim["id"])
+        self.assertEqual(again["end"], before)
+        self.assertTrue(again.get("last_run"))
+
     def test_model_file_is_rules_not_code(self):
         from backend.modelfile import compile_model, example_model
 

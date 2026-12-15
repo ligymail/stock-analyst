@@ -266,6 +266,9 @@ svg text.axb{font-family:var(--sans);font-size:10px;fill:#a6a29a}
 .form .in{height:28px;border:1px solid var(--line);border-radius:7px;background:#fbfaf7;display:flex;align-items:center;justify-content:space-between;padding:0 9px;font-size:12px;color:var(--ink);font-family:var(--mono);white-space:nowrap;overflow:hidden}
 .form .in>span{overflow:hidden;text-overflow:ellipsis}
 .form .in.pl{font-family:var(--sans);color:var(--muted)}
+.form input,.form select{width:100%;height:30px;border:1px solid var(--line);border-radius:7px;background:#fbfaf7;padding:0 9px;font-size:12px;color:var(--ink);font-family:var(--mono);box-sizing:border-box}
+.form select{font-family:var(--sans)}
+.form .mini{font-size:10.5px;color:var(--muted);margin-top:3px;line-height:1.4}
 .kpi4{display:grid;grid-template-columns:repeat(5,1fr);gap:1px;background:var(--line-2);border-bottom:1px solid var(--line)}
 .kpi4 .k{background:#fff;padding:9px 13px}
 .kpi4 .k .l{font-size:10.5px;color:var(--muted)}
@@ -757,7 +760,7 @@ function viewHome(){
     '</div>';
   var body='';
   if(homeState==='ok'){
-    body='<div class="card"><div class="chead"><span class="t">筛选结果</span><span class="chip a">'+(window.LIVE_ON?'本地样本实算 · 非交易所实时':'示意数据 · 非真实行情')+'</span>'+
+    body='<div class="card"><div class="chead"><span class="t">筛选结果</span><span class="chip a">'+(window.LIVE_ON?(window.DATA_NOTE||'本地样本实算 · 非交易所实时'):'示意数据 · 非真实行情')+'</span>'+
       '<div class="r"><span class="mini">本市场命中 '+hitN+' 只 · 排序入选 '+pickN+' 只</span></div></div>'+
       '<div class="tbwrap"><table class="tb"><thead><tr><th style="width:56px">市场</th><th style="width:74px">代码</th><th style="width:120px">名称</th><th class="r" style="width:88px">收盘</th>'+
       '<th class="r" style="width:92px">涨跌幅</th><th style="width:290px">命中指标（实测值 vs 阈值）</th><th>AI 挑选说明</th><th style="width:110px">操作</th></tr></thead><tbody>'+
@@ -838,7 +841,7 @@ function viewQuote(){
     '<div class="pill" id="perSel"><button data-p="日线" class="'+(period==='日线'?'on':'')+'">日线</button><button data-p="周线" class="'+(period==='周线'?'on':'')+'">周线</button><button data-p="月线" class="'+(period==='月线'?'on':'')+'">月线</button></div>'+
     '<div class="pill" id="adjSel"><button data-adj="qfq" class="'+((window.ADJ||'qfq')==='qfq'?'on':'')+'">前复权</button><button data-adj="raw" class="'+(window.ADJ==='raw'?'on':'')+'">不复权</button></div>'+
     '<div class="pill" id="indSel"><button class="on">MA</button><button class="on">成交量</button><button class="on">MACD</button><button>RSI</button></div>'+
-    '<span class="chip a">'+(window.LIVE_ON?'本地样本实算 · '+(window.ADJ==='raw'?'不复权':'前复权'):'示意骨架 · 非真实行情')+'</span>'+
+    '<span class="chip a">'+(window.LIVE_ON?(window.DATA_TAG==='Tushare Pro'?'Tushare Pro · ':'本地样本实算 · ')+(window.ADJ==='raw'?'不复权':'前复权'):'示意骨架 · 非真实行情')+'</span>'+
     '<span style="margin-left:auto"></span>'+
     '<button class="btn sm" data-watch="'+s.c+'">'+ico('star',12)+'加入自选</button>'+
     '<button class="btn sm">'+ico('plus',12)+'对比</button></div>'+
@@ -1486,106 +1489,121 @@ function simDetail(){
   var s=SIMS[simSel];
   var P=SIM_POS_ALL[s.id]||[], O=SIM_ORD_ALL[s.id]||[], G=SIM_LOGS_ALL[s.id]||[];
   var stc=s.st==='运行中'?'b':(s.st==='已暂停'?'a':'t');
-  var cls=function(v){return v.indexOf('-')===0?'down':'up';};
+  var cls=function(v){return String(v).indexOf('-')===0?'down':'up';};
+  var asOf=s.as_of||((window.HEALTH&&HEALTH[mkt]&&HEALTH[mkt].date)||'—');
+  var cashPct=parseFloat(String(s.cashpct||'0'))||0;
+  var holdPct=parseFloat(String(s.holdpct||'0'))||0;
   var left='<div class="card" style="margin-bottom:12px"><div class="chead"><span class="t">'+s.name+'</span><span class="chip '+stc+'">'+s.st+'</span>'+
     '<div class="r"><span class="chip ghost">策略 '+s.v+'</span></div></div>'+
     '<div style="padding:9px 13px 11px">'+
-    kvRow('初始资金',s.cap)+kvRow('当前总资产',s.eq)+kvRow('可用资金',s.cash)+
-    kvRow('持仓市值',s.holdmv).replace('border-bottom:1px dashed var(--line)','border-bottom:0')+
+    kvRow('估值日期',asOf)+kvRow('初始资金',s.cap)+kvRow('当前总资产',s.eq)+kvRow('可用资金',s.cash+' · '+s.cashpct)+
+    kvRow('持仓市值',s.holdmv+' · '+s.holdpct)+kvRow('净值',String(s.eqv))+
+    kvRow('累计收益',s.pnl).replace('border-bottom:1px dashed var(--line)','border-bottom:0')+
     '</div>'+
+    '<div style="padding:0 13px 10px"><div class="mini" style="margin-bottom:6px">资产结构</div>'+
+    '<div style="height:10px;border-radius:999px;overflow:hidden;background:#e8e2d6;display:flex">'+
+    '<i style="display:block;width:'+Math.max(0,Math.min(100,holdPct))+'%;background:var(--rail)"></i>'+
+    '<i style="display:block;width:'+Math.max(0,Math.min(100,cashPct))+'%;background:#b7a48a"></i></div>'+
+    '<div class="mini" style="margin-top:6px">持仓 '+s.holdpct+' · 现金 '+s.cashpct+'</div></div>'+
     '<div style="padding:0 13px 12px;display:flex;gap:6px"><button class="btn sm" data-simact="'+s.id+'" style="flex:1;justify-content:center">'+(s.st==='运行中'?'暂停':'恢复')+'</button>'+
     '<button class="btn sm" data-simstop="'+s.id+'" style="flex:1;justify-content:center;color:var(--up)">紧急停止</button></div></div>'+
     '<div class="card" style="margin-bottom:12px"><div class="chead"><span class="t">实例配置</span></div>'+
     '<div style="padding:9px 13px 11px">'+
-    kvRow('策略版本',s.ver)+kvRow('标的范围',s.scope==='自选股'?'自选股 · 26 只':scopeText(s.scope))+kvRow('运行频率','交易日收盘后 17:30')+
-    kvRow('成本模型','佣金万2.5 · 印花千1 · 滑点5bps')+kvRow('成交价','T+1 开盘价').replace('border-bottom:1px dashed var(--line)','border-bottom:0')+
+    kvRow('策略版本',s.ver)+kvRow('标的范围',s.scope==='自选股'?'自选股':scopeText(s.scope))+kvRow('上次执行',s.last_run||s.hb||'—')+
+    kvRow('成本模型',s.cost_note||'佣金 · 印花 · 滑点')+kvRow('成交价','T+1 开盘价').replace('border-bottom:1px dashed var(--line)','border-bottom:0')+
     '</div></div>'+
     '<div class="card"><div class="chead"><span class="t">风控限制</span><div class="r"><span class="chip b">正常</span></div></div>'+
     '<div style="padding:9px 13px 11px">'+
     kvRow('最大回撤熔断','15%')+kvRow('单日下单上限','20 笔')+kvRow('单票上限','20%')+kvRow('成交量上限','10%')+
     kvRow('总持仓上限','5 只').replace('border-bottom:1px dashed var(--line)','border-bottom:0')+
     '</div></div>';
-  var kpi='<div class="card" style="margin-bottom:12px"><div class="kpi8">'+
+  var kpi='<div class="card" style="margin-bottom:12px"><div class="chead"><span class="t">实时资产</span><span class="chip ghost">按 '+asOf+' 收盘估值</span>'+
+    '<div class="r"><span class="chip t">成交 '+(s.trade_n||O.filter(function(x){return x.st==='已成交';}).length)+' 笔</span></div></div><div class="kpi8">'+
     '<div class="k"><div class="l">总资产</div><div class="v">'+s.eqw+'</div><div class="n">初始 '+s.cap+'</div></div>'+
     '<div class="k"><div class="l">可用资金</div><div class="v">'+s.cashw+'</div><div class="n">占比 '+s.cashpct+'</div></div>'+
     '<div class="k"><div class="l">持仓市值</div><div class="v">'+s.holdmv+'</div><div class="n">'+s.pos+'</div></div>'+
     '<div class="k"><div class="l">浮动盈亏</div><div class="v '+cls(s.fl)+'">'+s.fl+'</div><div class="n">'+s.flp+'</div></div>'+
     '<div class="k"><div class="l">已实现盈亏</div><div class="v '+cls(s.rl)+'">'+s.rl+'</div><div class="n">含成本</div></div>'+
     '<div class="k"><div class="l">当日盈亏</div><div class="v '+cls(s.today)+'">'+s.today+'</div><div class="n">'+s.todayp+'</div></div>'+
-    '<div class="k"><div class="l">净值</div><div class="v">'+s.eqv.toFixed(4)+'</div><div class="n">30 个交易日</div></div>'+
+    '<div class="k"><div class="l">净值</div><div class="v">'+Number(s.eqv).toFixed(4)+'</div><div class="n">累计 '+s.pnl+'</div></div>'+
     '<div class="k"><div class="l">相对回测背离</div><div class="v '+cls(s.drift)+'">'+s.drift+'</div><div class="n">预期 '+s.exp+'</div></div></div></div>';
-  var eq='<div class="card" style="margin-bottom:12px"><div class="chead"><span class="t">净值曲线</span><span class="chip a">模拟实线 vs 回测预期虚线</span>'+
-    '<div class="r"><span class="mini">数据日期 2026-12-11 · 模拟起点 2026-11-24</span></div></div>'+
+  var eq='<div class="card" style="margin-bottom:12px"><div class="chead"><span class="t">净值曲线</span><span class="chip a">模拟实线 vs 基准虚线</span>'+
+    '<div class="r"><span class="mini">估值日期 '+asOf+'</span></div></div>'+
     '<div id="simeq" style="padding:6px 10px 2px"></div>'+
-    '<div class="src">'+ico('info',13)+'<span>模拟与回测共用同一套信号、撮合与成本模型；两条曲线背离说明实际成交与历史回放存在差异。</span></div></div>';
-  var posBody=P.length?P.map(function(p){var pl=p.pl.indexOf('-')===0?'down':'up';return '<tr><td class="code">'+p.c+'</td><td class="nm">'+p.n+'</td>'+
+    '<div class="src">'+ico('info',13)+'<span>总资产 = 现金 + 持仓市值；持仓按最近收盘价盯市，与回测同一套撮合和成本。</span></div></div>';
+  var posBody=P.length?P.map(function(p){var pl=String(p.pl).indexOf('-')===0?'down':'up';return '<tr><td class="code">'+p.c+'</td><td class="nm">'+p.n+'</td>'+
       '<td class="r num">'+p.q+'</td><td class="r num">'+p.av+'</td><td class="r num">'+p.now+'</td><td class="r num">'+p.mv+'</td>'+
-      '<td class="r num '+pl+'">'+p.pl+'</td><td class="r num">'+p.pct+'</td><td><span class="chip '+(p.td==='买入'?'r':'t')+'">'+p.td+'</span></td></tr>'}).join('')
-      :'<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:14px 0;font-size:12px">该实例当前无持仓（空仓验证），账户资金全部保留为现金</td></tr>';
-  var pos='<div class="card"><div class="chead"><span class="t">持仓</span><span class="chip p">'+P.length+' 只</span>'+
-    '<div class="r"><button class="btn sm">'+ico('ext',12)+'导出流水</button></div></div>'+
+      '<td class="r num '+pl+'">'+p.pl+'</td><td class="r num">'+p.pct+'</td><td class="mini num">'+(p.as_of||asOf)+'</td></tr>'}).join('')
+      :'<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:14px 0;font-size:12px">该实例当前无持仓，账户资金全部为现金</td></tr>';
+  var pos='<div class="card" style="margin-bottom:12px"><div class="chead"><span class="t">持仓与盯市</span><span class="chip p">'+P.length+' 只</span>'+
+    '<div class="r"><span class="mini">现金 '+s.cash+' · 总资产 '+s.eq+'</span></div></div>'+
     '<table class="tb tight"><thead><tr><th style="width:64px">代码</th><th style="width:86px">名称</th><th class="r" style="width:54px">数量</th>'+
     '<th class="r" style="width:70px">成本价</th><th class="r" style="width:66px">现价</th><th class="r" style="width:78px">市值</th>'+
-    '<th class="r" style="width:66px">浮动盈亏</th><th style="width:52px">占比</th><th style="width:52px">今日</th></tr></thead><tbody>'+
+    '<th class="r" style="width:66px">浮动盈亏</th><th style="width:52px">占比</th><th style="width:88px">估值日</th></tr></thead><tbody>'+
     posBody+'</tbody></table></div>';
-  var ordBody=O.length?O.map(function(o){return '<tr><td class="mini num">'+o.t+'</td><td class="nm" style="font-size:12px">'+o.n+'</td>'+
-      '<td><span class="chip '+(o.side==='买入'?'r':'g')+'">'+o.side+'</span></td><td class="r num">'+o.p+'</td>'+
-      '<td class="r num">'+o.q+'</td><td><span class="chip '+o.k+'">'+o.st+'</span></td></tr>'}).join('')
-      :'<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:14px 0;font-size:12px">该实例尚未产生任何委托</td></tr>';
-  var orders='<div class="card" style="margin-bottom:12px"><div class="chead"><span class="t">委托与成交</span>'+
-    '<div class="r"><span class="mini">仅 '+s.id+' · 不与其他实例混合</span></div></div>'+
-    '<table class="tb tight"><thead><tr><th style="width:66px">时间</th><th style="width:76px">标的</th><th style="width:42px">方向</th>'+
-    '<th class="r" style="width:62px">价格</th><th class="r" style="width:46px">数量</th><th>状态</th></tr></thead><tbody>'+
-    ordBody+'</tbody></table></div>';
+  var filled=O.filter(function(o){return o.st==='已成交';});
+  var ordBody=O.length?O.map(function(o){return '<tr><td class="mini num">'+o.t+'</td><td class="code">'+o.c+'</td><td class="nm" style="font-size:12px">'+o.n+'</td>'+
+      '<td><span class="chip '+(o.side==='买入'?'r':(o.side==='卖出'?'g':'t'))+'">'+o.side+'</span></td><td class="r num">'+o.p+'</td>'+
+      '<td class="r num">'+o.q+'</td><td class="r num">'+(o.amt||'—')+'</td><td class="r num">'+(o.fee||'—')+'</td>'+
+      '<td><span class="chip '+o.k+'">'+o.st+'</span></td></tr>'}).join('')
+      :'<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:14px 0;font-size:12px">该实例尚未产生任何成交</td></tr>';
+  var orders='<div class="card" style="margin-bottom:12px"><div class="chead"><span class="t">每次成交</span>'+
+    '<span class="chip p">成交 '+(s.trade_n!=null?s.trade_n:filled.length)+' · 拒单 '+(s.reject_n||0)+'</span>'+
+    '<div class="r"><span class="mini">仅 '+s.id+' · 全部记录</span></div></div>'+
+    '<div class="tbwrap" style="max-height:420px;overflow:auto"><table class="tb tight"><thead><tr><th style="width:92px">成交日</th><th style="width:64px">代码</th><th style="width:86px">名称</th><th style="width:48px">方向</th>'+
+    '<th class="r" style="width:70px">价格</th><th class="r" style="width:56px">数量</th><th class="r" style="width:84px">成交额</th><th class="r" style="width:64px">费用</th><th>状态</th></tr></thead><tbody>'+
+    ordBody+'</tbody></table></div></div>';
   var logs='<div class="card"><div class="chead"><span class="t">交易日志</span><span class="s">按实例隔离</span></div>'+
-    '<div style="padding:11px 13px;font-family:var(--mono);font-size:11px;color:var(--body);line-height:1.85">'+
-    G.map(function(l){return '<div><span style="color:var(--muted)">'+l.t+'</span> <span style="color:'+(l.lvl==='warn'?'#a25f2a':'inherit')+'">'+l.m+'</span></div>'}).join('')+
+    '<div style="padding:11px 13px;font-family:var(--mono);font-size:11px;color:var(--body);line-height:1.85;max-height:280px;overflow:auto">'+
+    (G.length?G.map(function(l){return '<div><span style="color:var(--muted)">'+l.t+'</span> <span style="color:'+(l.lvl==='warn'?'#a25f2a':'inherit')+'">'+l.m+'</span></div>'}).join(''):'<div class="mini">没有连亏冻结记录</div>')+
     '</div></div>';
   return simTabs()+'<div class="phead"><div><div class="h">'+s.name+'</div></div>'+
-    '<div class="s">'+s.id+' · 虚拟账户 · 资金 / 持仓 / 日志 独立于其他实例</div>'+
-    '<div class="acts"><span class="chip '+stc+'">'+s.st+'</span><span class="chip ghost">下次执行 '+s.next+'</span>'+
-    '<button class="btn">编辑配置</button><button class="btn">复制实例</button></div></div>'+
-    '<div class="bt2"><div>'+left+'</div><div>'+kpi+eq+pos+
-    '<div style="display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:12px;margin-top:12px"><div>'+orders+'</div><div>'+logs+'</div></div>'+
+    '<div class="s">'+s.id+' · 虚拟账户 · 每次成交与盯市资产按实例隔离</div>'+
+    '<div class="acts"><span class="chip '+stc+'">'+s.st+'</span><span class="chip ghost">估值 '+asOf+'</span><span class="chip ghost">下次执行 '+s.next+'</span></div></div>'+
+    '<div class="bt2"><div>'+left+'</div><div>'+kpi+eq+pos+orders+
+    '<div style="margin-top:12px">'+logs+'</div>'+
     '</div></div>';
 }
 function simNew(){
-  var f=function(l,v,pl){return '<div class="f"><label>'+l+'</label><div class="in'+(pl?' pl':'')+'"><span>'+v+'</span>'+(pl?ico('down',12):'')+'</div></div>'};
+  var running=SIMS.filter(function(s){return s.st==='运行中';}).length;
+  var options=VERSIONS.map(function(v,i){
+    return '<option value="'+v.v+'"'+(i===0?' selected':'')+'>'+v.v+' · '+v.h+' · '+String(v.d).replace(/</g,'&lt;').slice(0,36)+'</option>';
+  }).join('');
   var left='<div class="card"><div class="chead"><span class="t">新建模拟盘</span><div class="r"><span class="chip ghost">虚拟账户</span></div></div>'+
-    '<div class="form" style="padding:12px 13px">'+
-    f('实例名称','金叉超卖 · 全A')+
-    f('策略版本','v3 · a91f3c（不可变）','pl')+
-    f('初始资金','100 万')+
-    f('标的范围','自选股 · 26 只','pl')+
-    f('参数覆盖','继承策略 v3（不覆盖）','pl')+
-    f('运行频率','交易日收盘后 17:30','pl')+
-    f('成本模型','继承策略 v3','pl')+
-    f('成交价规则','T+1 开盘价','pl')+
-    f('最大回撤熔断','15%')+
-    f('单日下单上限','20 笔')+
-    f('单票 / 总持仓上限','20% / 5 只')+
-    f('触发时通知','站内通知','pl')+
+    '<div class="form" style="padding:12px 13px" id="simNewForm">'+
+    '<div class="f"><label>实例名称</label><input id="simName" value="新建模拟盘" maxlength="40" /></div>'+
+    '<div class="f"><label>量化模型</label><select id="simVersion">'+options+'</select></div>'+
+    '<div class="f"><label>初始资金（元）</label><input id="simInitial" type="number" min="10000" step="10000" value="1000000" /></div>'+
+    '<div class="f"><label>标的范围</label><select id="simScope"><option value="全市场样本">全市场样本</option><option value="自选股">自选股</option></select></div>'+
+    '<div class="f"><label>运行市场</label><select id="simMarket"><option value="A"'+(mkt==='A'?' selected':'')+'>A 股</option><option value="HK"'+(mkt==='HK'?' selected':'')+'>港股</option><option value="US"'+(mkt==='US'?' selected':'')+'>美股</option></select></div>'+
+    '<div class="chead" style="margin:8px 0 4px;padding:0"><span class="t" style="font-size:12px">交易成本</span></div>'+
+    '<div class="f"><label>佣金比例</label><input id="simCommission" type="number" min="0" max="0.01" step="0.00001" value="0.00025" /><div class="mini">默认万 2.5 = 0.00025</div></div>'+
+    '<div class="f"><label>最低佣金（元）</label><input id="simMinCommission" type="number" min="0" max="500" step="1" value="5" /></div>'+
+    '<div class="f"><label>卖出印花税</label><input id="simStampSell" type="number" min="0" max="0.01" step="0.0001" value="0.0005" /><div class="mini">A 股默认千 1 的一半口径按市场默认</div></div>'+
+    '<div class="f"><label>滑点</label><input id="simSlippage" type="number" min="0" max="0.01" step="0.0001" value="0.0005" /><div class="mini">默认 5 bps = 0.0005</div></div>'+
+    '<div class="mini" style="margin:6px 0 8px">成交价固定为 T+1 开盘；后台每分钟检查并自动推进运行中的实例。</div>'+
+    '<div id="simCreateErr" class="mini" style="color:var(--up);min-height:16px;margin-bottom:4px"></div>'+
     '<button class="btn pri" id="createSim" style="width:100%;justify-content:center;margin-top:6px">'+ico('play',12)+'创建并启动</button>'+
     '</div></div>';
   var right='<div class="card" style="margin-bottom:12px"><div class="chead"><span class="t">启动前须知</span></div>'+
     '<div style="padding:11px 13px"><div class="warnbox" style="margin-bottom:9px"><div class="w">'+ico('warn',13)+
-    '<span><b>虚拟资金</b>：模拟盘不产生真实委托、不接入券商通道；成交按撮合规则在虚拟账户中记账。</span></div></div>'+
-    '<div style="display:flex;justify-content:space-between;gap:10px;font-size:11.8px;padding:4px 0;border-bottom:1px dashed var(--line)"><span style="color:var(--muted)">当前运行中实例</span><span class="num" style="color:var(--ink)">2 / 5</span></div>'+
-    '<div style="display:flex;justify-content:space-between;gap:10px;font-size:11.8px;padding:4px 0;border-bottom:1px dashed var(--line)"><span style="color:var(--muted)">预计首次执行</span><span class="num" style="color:var(--ink)">今日 17:30</span></div>'+
-    '<div style="display:flex;justify-content:space-between;gap:10px;font-size:11.8px;padding:4px 0;border-bottom:1px dashed var(--line)"><span style="color:var(--muted)">预计资金占用</span><span class="num" style="color:var(--ink)">100 万（虚拟）</span></div>'+
+    '<span><b>虚拟资金</b>：模拟盘不产生真实委托；创建后由后台定时任务按所选模型和成本自动跑。</span></div></div>'+
+    '<div style="display:flex;justify-content:space-between;gap:10px;font-size:11.8px;padding:4px 0;border-bottom:1px dashed var(--line)"><span style="color:var(--muted)">当前运行中实例</span><span class="num" style="color:var(--ink)">'+running+' / 5</span></div>'+
+    '<div style="display:flex;justify-content:space-between;gap:10px;font-size:11.8px;padding:4px 0;border-bottom:1px dashed var(--line)"><span style="color:var(--muted)">可选模型</span><span class="num" style="color:var(--ink)">'+VERSIONS.length+' 个</span></div>'+
+    '<div style="display:flex;justify-content:space-between;gap:10px;font-size:11.8px;padding:4px 0;border-bottom:1px dashed var(--line)"><span style="color:var(--muted)">自动执行</span><span class="num" style="color:var(--ink)">约每 1 分钟检查</span></div>'+
     '<div style="display:flex;justify-content:space-between;gap:10px;font-size:11.8px;padding:4px 0"><span style="color:var(--muted)">互不干扰</span><span style="color:var(--ink)">资金 / 持仓 / 日志 全部隔离</span></div>'+
     '</div></div>'+
     '<div class="card"><div class="chead"><span class="t">隔离规则</span></div>'+
     '<div style="padding:11px 13px"><ul style="font-size:12.3px;margin:0;padding-left:17px">'+
     '<li>初始资金只属于本实例，不可跨实例划转</li>'+
     '<li>持仓与浮盈独立结算，互不合并</li>'+
-    '<li>可绑定不同策略版本与不同股票池</li>'+
-    '<li>单实例异常或超时不影响其他实例</li>'+
-    '<li>告警与通知按实例分流并带实例名</li>'+
+    '<li>可绑定不同策略版本、资金与成本参数</li>'+
+    '<li>单实例异常不影响其他实例</li>'+
+    '<li>运行中实例会在有新交易日时自动复算</li>'+
     '</ul></div></div>';
   return simTabs()+'<div class="phead"><div><div class="h">新建模拟盘</div></div>'+
-    '<div class="s">用真实行情驱动一个虚拟账户自动交易</div>'+
-    '<div class="acts"><button class="btn">取消</button></div></div>'+
+    '<div class="s">选择模型、资金和交易成本，创建后由后台定时自动交易</div>'+
+    '<div class="acts"><button class="btn" data-simtab="list">取消</button></div></div>'+
     '<div class="bt2"><div>'+left+'</div><div>'+right+'</div></div>';
 }
 /* ================= page: 指标筛选（列表 / 详情） ================= */
@@ -1664,7 +1682,7 @@ function screenDetail(){
     '<button class="btn" style="width:100%;justify-content:center;margin-top:6px">'+ico('filter',12)+'另存为新筛选器</button></div>'+
     '</div></div>';
   var right='<div class="card" style="margin-bottom:12px"><div class="chead"><span class="t">运行结果</span>'+
-    '<span class="chip p">命中 '+SCREEN_ROWS.length+' 只</span><span class="chip a">'+(window.LIVE_ON?'本地样本实算':'示意数据')+'</span>'+
+    '<span class="chip p">命中 '+SCREEN_ROWS.length+' 只</span><span class="chip a">'+(window.LIVE_ON?(window.DATA_TAG||'本地样本'):'示意数据')+'</span>'+
     '<div class="r"><button class="btn sm">'+ico('filter',12)+'范围：'+M().scopeAll+'</button><button class="btn sm">'+ico('down',12)+'排序：涨跌幅</button></div></div>'+
     '<table class="tb tight"><thead><tr><th style="width:30px"></th><th style="width:66px">代码</th><th style="width:96px">名称</th>'+
     '<th class="r" style="width:76px">收盘</th><th class="r" style="width:76px">涨跌幅</th><th style="width:280px">命中条件（实测值 vs 阈值）</th>'+

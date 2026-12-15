@@ -7,7 +7,7 @@ import random
 from dataclasses import dataclass, field
 
 from backend.indicators import cross_down, cross_up, macd, rsi, sma, volume_ratio
-from backend.markets import MARKETS, limit_pct, trade_cost
+from backend.markets import MARKETS, cost_params, limit_pct, trade_cost
 from backend.universe import BarSeries, Symbol
 
 
@@ -268,7 +268,8 @@ def _fill_pending(broker, pending, frames, symbols, strategy, dates, i):
             if one_word_dn:
                 broker.rejects.append(_reject(dt, symbol, opened, "一字跌停，无法卖出"))
                 continue
-        slip = rule.slippage
+        costs = cost_params(market, strategy)
+        slip = costs["slippage"]
         if order["side"] == "buy":
             px = opened * (1 + slip)
             cap = int(frame.volume[loc] * strategy.get("volume_cap", 0.10))
@@ -278,7 +279,7 @@ def _fill_pending(broker, pending, frames, symbols, strategy, dates, i):
                 broker.rejects.append(_reject(dt, symbol, px, "成交量不足（上限 10%）"))
                 continue
             notional = round(px * shares, 2)
-            fee = trade_cost(market, notional, "buy")
+            fee = trade_cost(market, notional, "buy", costs)
             if broker.cash < notional + fee:
                 broker.rejects.append(_reject(dt, symbol, px, "资金不足"))
                 continue
@@ -302,7 +303,7 @@ def _fill_pending(broker, pending, frames, symbols, strategy, dates, i):
             if shares < symbol.lot:
                 continue
             notional = round(px * shares, 2)
-            fee = trade_cost(market, notional, "sell")
+            fee = trade_cost(market, notional, "sell", costs)
             basis = held.cost * (shares / held.shares)
             profit = notional - fee - basis
             broker.cash = round(broker.cash + notional - fee, 2)
@@ -351,10 +352,11 @@ def _resting_exits(broker, frames, symbols, strategy, dates, i):
         if exit_px is None:
             continue
         symbol = symbols[code]
-        px = exit_px * (1 - rule.slippage)
+        costs = cost_params(market, strategy)
+        px = exit_px * (1 - costs["slippage"])
         shares = pos.shares
         notional = round(px * shares, 2)
-        fee = trade_cost(market, notional, "sell")
+        fee = trade_cost(market, notional, "sell", costs)
         profit = notional - fee - pos.cost
         broker.cash = round(broker.cash + notional - fee, 2)
         if profit < 0:
@@ -415,7 +417,7 @@ def _signals(broker, frames, symbols, strategy, dates, i) -> list[dict]:
         if slots <= 0:
             broker.rejects.append(_reject(nxt, symbol, frame.close[loc], block))
             continue
-        px = frame.close[loc] * (1 + MARKETS[market].slippage)
+        px = frame.close[loc] * (1 + cost_params(market, strategy)["slippage"])
         shares = _lot_shares(equity * strategy["max_weight"], px, symbol.lot)
         if shares < symbol.lot:
             broker.rejects.append(_reject(nxt, symbol, px, "资金不足"))

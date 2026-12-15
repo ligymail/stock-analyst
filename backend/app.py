@@ -5,7 +5,9 @@ from __future__ import annotations
 import copy
 import re
 import threading
+import time
 from collections.abc import Iterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Request, Response
@@ -13,17 +15,81 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from backend.auth import COOKIE, SESSION_SECONDS, authenticate, close_session, open_session, register_user, user_from_token
+from backend.markets import cost_params
 from backend.service import World
-from backend.store import has_user_state, load_state, load_user_state, save_user_state
+from backend.store import has_user_state, list_user_ids, load_state, load_user_state, save_user_state
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / "frontend"
 CODE = re.compile(r"^[A-Z0-9.]{1,12}$")
 
-app = FastAPI(title="股票分析家")
 _world: World | None = None
 _books: dict[int, dict] = {}
 _user_lock = threading.Lock()
+_scheduler_stop = threading.Event()
+TICK_SECONDS = 60
+
+
+def _tick_all_ledgers() -> int:
+    """后台定时：推进每个账号里运行中的模拟盘。"""
+    total = 0
+    with _user_lock:
+        engine = world()
+        # 先推进内存里已加载的账本
+        seen: set[int] = set()
+        for user_id, book in list(_books.items()):
+            engine.watch = book["watch"]
+            engine.notifications = book["notifications"]
+            engine.inbox = book["inbox"]
+            engine.sims = book["sims"]
+            engine.models = book.get("models") or []
+            changed = engine.tick_sims()
+            if changed:
+                save_user_state(user_id, engine.export_state())
+                book["sims"] = engine.sims
+                total += changed
+            seen.add(user_id)
+        for user_id in list_user_ids():
+            if user_id in seen:
+                continue
+            state = load_user_state(user_id)
+            if not state:
+                continue
+            engine.restore_state(state)
+            changed = engine.tick_sims()
+            if changed:
+                save_user_state(user_id, engine.export_state())
+                total += changed
+            _books[user_id] = {
+                "watch": engine.watch,
+                "notifications": engine.notifications,
+                "inbox": engine.inbox,
+                "sims": engine.sims,
+                "models": engine.models,
+            }
+    return total
+
+
+def _scheduler_loop() -> None:
+    while not _scheduler_stop.wait(TICK_SECONDS):
+        try:
+            _tick_all_ledgers()
+        except Exception:
+            continue
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    _scheduler_stop.clear()
+    worker = threading.Thread(target=_scheduler_loop, name="sim-scheduler", daemon=True)
+    worker.start()
+    try:
+        yield
+    finally:
+        _scheduler_stop.set()
+
+
+app = FastAPI(title="股票分析家", lifespan=lifespan)
 
 
 def world() -> World:
@@ -126,6 +192,12 @@ class SimIn(BaseModel):
     version: str = "v3"
     initial: float = 1_000_000
     market: str = "A"
+    scope: str = "全市场样本"
+    commission: float | None = None
+    min_commission: float | None = None
+    stamp_buy: float | None = None
+    stamp_sell: float | None = None
+    slippage: float | None = None
 
 
 @app.get("/")
@@ -263,11 +335,34 @@ def create_sim(body: SimIn, request: Request):
     except KeyError:
         raise HTTPException(status_code=400, detail="没有这个模型") from None
     name = re.sub(r"[<>&]", "", body.name).strip() or "未命名"
+    base = cost_params(body.market)
+    costs = {
+        "commission": body.commission if body.commission is not None else base["commission"],
+        "min_commission": body.min_commission if body.min_commission is not None else base["min_commission"],
+        "stamp_buy": body.stamp_buy if body.stamp_buy is not None else base["stamp_buy"],
+        "stamp_sell": body.stamp_sell if body.stamp_sell is not None else base["stamp_sell"],
+        "slippage": body.slippage if body.slippage is not None else base["slippage"],
+    }
+    if not 0 <= costs["commission"] <= 0.01:
+        raise HTTPException(status_code=400, detail="佣金比例不正确")
+    if not 0 <= costs["slippage"] <= 0.01:
+        raise HTTPException(status_code=400, detail="滑点不正确")
+    if not 0 <= costs["min_commission"] <= 500:
+        raise HTTPException(status_code=400, detail="最低佣金不正确")
     try:
-        world().create_sim(name, body.version, float(body.initial), body.market)
+        world().create_sim(name, body.version, float(body.initial), body.market, body.scope, costs)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     return _commit(request, body.market)
+
+
+@api.post("/api/sim/tick")
+def tick_sims(request: Request):
+    """手动或定时触发：把当前账号运行中的模拟盘推进到最新交易日。"""
+    changed = world().tick_sims()
+    snap = _commit(request)
+    snap["ticked"] = changed
+    return snap
 
 
 @api.post("/api/sim/{sid}/{action}")

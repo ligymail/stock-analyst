@@ -59,6 +59,7 @@ SYMBOLS: tuple[Symbol, ...] = (
     Symbol("NVDA", "NVIDIA Corp.", "US", "半导体", 178.45, "breakout", group="美股核心", note="强势", lot=1, watch=True),
     Symbol("MSFT", "Microsoft Corp.", "US", "软件", 428.30, "oversold", 0.034, 0.0020, "美股核心", lot=1),
     Symbol("TSLA", "Tesla Inc.", "US", "汽车", 412.60, "drift", group="美股观察", note="观察", lot=1, watch=True),
+    Symbol("SPCX", "SpaceX", "US", "航天", 128.40, "breakout", group="长期看好", note="主线", lot=1, watch=True),
     Symbol("AMZN", "Amazon.com Inc.", "US", "零售", 210.40, "drift", group="美股核心", lot=1),
     Symbol("BRK.B", "Berkshire Hathaway", "US", "金融", 498.10, "drift", group="美股观察", lot=1, watch=True),
 )
