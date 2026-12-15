@@ -132,6 +132,7 @@ class World:
             if series.symbol.pattern == "oversold" and not ok:
                 raise RuntimeError(f"{series.symbol.code} 末日信号未成立 RSI={value}")
         self.versions = default_versions()
+        self.models: list[dict] = []
         self.watch = {
             s.code: {"group": s.group, "note": s.note, "star": bool(s.note)}
             for s in SYMBOLS
@@ -161,10 +162,21 @@ class World:
         return max(days) if days else self.now.date()
 
     def version(self, name: str) -> dict:
-        for item in self.versions:
+        for item in list(self.versions) + list(self.models):
             if item["version"] == name:
                 return item
         raise KeyError(name)
+
+    def import_model(self, raw: dict) -> dict:
+        from backend.modelfile import compile_model
+
+        strategy = compile_model(raw)
+        for item in list(self.versions) + list(self.models):
+            if item["version"] == strategy["version"]:
+                return item
+        strategy["imported_at"] = self.now.strftime("%Y-%m-%d %H:%M")
+        self.models.append(strategy)
+        return strategy
 
     def _dates(self, market: str) -> list[str]:
         as_of = self.health[market].get("screen_date")
@@ -780,6 +792,15 @@ class World:
                 "cur": i == 0,
                 "res": 1,
             })
+        for item in self.models:
+            rows.append({
+                "v": item["version"],
+                "t": item.get("imported_at") or "导入",
+                "d": f"{item.get('name') or '导入模型'} · {item['note']}",
+                "h": item["hash"],
+                "cur": False,
+                "res": 1,
+            })
         return rows
 
     def _rules(self, strategy: dict) -> list[dict]:
@@ -943,7 +964,13 @@ class World:
         sims = []
         for sim in self.sims:
             sims.append({key: sim[key] for key in ("id", "name", "version", "market", "initial", "status", "scope", "start", "end")})
-        return {"watch": self.watch, "notifications": self.notifications, "inbox": self.inbox, "sims": sims}
+        return {
+            "watch": self.watch,
+            "notifications": self.notifications,
+            "inbox": self.inbox,
+            "sims": sims,
+            "models": self.models,
+        }
 
     def restore_state(self, state: dict) -> None:
         watch = state.get("watch")
@@ -955,11 +982,29 @@ class World:
         inbox = state.get("inbox")
         if isinstance(inbox, list):
             self.inbox = inbox
+        from backend.modelfile import compile_model
+
+        loaded = []
+        for item in state.get("models") or []:
+            if not isinstance(item, dict):
+                continue
+            try:
+                compiled = compile_model(item)
+            except ValueError:
+                continue
+            if item.get("imported_at"):
+                compiled["imported_at"] = str(item["imported_at"])[:32]
+            loaded.append(compiled)
+        self.models = loaded
         specs = state.get("sims")
         if isinstance(specs, list) and specs:
             rebuilt = []
             for spec in specs:
-                if spec.get("version") not in ("v1", "v2", "v3") or spec.get("market") not in ("A", "HK", "US"):
+                if spec.get("market") not in ("A", "HK", "US"):
+                    continue
+                try:
+                    self.version(spec.get("version"))
+                except KeyError:
                     continue
                 sim = self._make_sim(
                     spec["id"],

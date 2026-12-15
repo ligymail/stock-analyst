@@ -390,7 +390,88 @@ function bootAnalyst() {
     a.click();
     a.remove();
   }
+  var modelFile = document.getElementById("modelFile");
+  var importMode = "backtest";
+  function showModelError(message) {
+    window.MODEL_ERR = message;
+    render();
+  }
+  if (modelFile) {
+    modelFile.addEventListener("change", function () {
+      var file = modelFile.files && modelFile.files[0];
+      modelFile.value = "";
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        var payload;
+        try {
+          payload = JSON.parse(String(reader.result || ""));
+        } catch (err) {
+          showModelError("模型文件不是 JSON");
+          return;
+        }
+        if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+          showModelError("模型文件应该是一个 JSON 对象");
+          return;
+        }
+        fetch("/api/models", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        }).then(function (r) {
+          return r.json().then(function (data) { return { ok: r.ok, status: r.status, data: data }; });
+        }).then(function (res) {
+          if (res.status === 401) { location.reload(); return; }
+          if (!res.ok) {
+            var detail = res.data && res.data.detail;
+            showModelError(typeof detail === "string" ? detail : "模型没有导入");
+            return;
+          }
+          window.MODEL_ERR = "";
+          applyLive(res.data);
+          var id = res.data.imported;
+          VERSIONS.forEach(function (v, i) { if (v.v === id) btVer = i; });
+          if (importMode === "sim") {
+            postJSON("/api/sim", { name: res.data.imported_name || "导入模型", version: id, initial: 1000000, market: mkt })
+              .then(function () { cur = "sim"; simTab = "list"; syncNav(); return reloadSnap(); })
+              .catch(function () { showModelError("模拟盘没有启动"); });
+            return;
+          }
+          fetch("/api/report?market=" + encodeURIComponent(mkt) + "&version=" + encodeURIComponent(id))
+            .then(asJSON)
+            .then(function (view) {
+              applyReport(view);
+              cur = "backtest";
+              btTab = "report";
+              syncNav();
+              render();
+            })
+            .catch(function () { showModelError("回测没有跑完"); });
+        }).catch(function () { showModelError("模型没有导入"); });
+      };
+      reader.readAsText(file);
+    });
+  }
   document.addEventListener("click", function (e) {
+    var imp = e.target.closest("[data-import]");
+    if (imp) {
+      importMode = imp.getAttribute("data-import") || "backtest";
+      if (modelFile) modelFile.click();
+      return;
+    }
+    var example = e.target.closest("[data-example]");
+    if (example) {
+      fetch("/api/models/example").then(asJSON).then(function (doc) {
+        var blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
+        var link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = "model.example.json";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }).catch(function () {});
+      return;
+    }
     if ((e.target.closest("[data-wi]") || e.target.closest("[data-jump]")) && window.ADJ === "raw") {
       setTimeout(function () {
         var picked = currentQuoteCode();

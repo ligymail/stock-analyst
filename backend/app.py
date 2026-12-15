@@ -8,7 +8,7 @@ import threading
 from collections.abc import Iterator
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -55,6 +55,7 @@ def bind_user(user_id: int) -> None:
             "notifications": engine.notifications,
             "inbox": engine.inbox,
             "sims": engine.sims,
+            "models": engine.models,
         }
         _books[user_id] = book
     else:
@@ -62,6 +63,7 @@ def bind_user(user_id: int) -> None:
         engine.notifications = book["notifications"]
         engine.inbox = book["inbox"]
         engine.sims = book["sims"]
+        engine.models = book.setdefault("models", [])
 
 
 def require_user(request: Request) -> Iterator[dict]:
@@ -231,10 +233,35 @@ def pause_notify(nid: str, request: Request):
     return _commit(request)
 
 
+@api.post("/api/models")
+def import_model(request: Request, payload: dict = Body(...)):
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="模型文件应该是一个 JSON 对象")
+    try:
+        model = world().import_model(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    snap = _commit(request)
+    snap["imported"] = model["version"]
+    snap["imported_name"] = model["name"]
+    return snap
+
+
+@api.get("/api/models/example")
+def model_example():
+    from backend.modelfile import example_model
+
+    return example_model()
+
+
 @api.post("/api/sim")
 def create_sim(body: SimIn, request: Request):
-    if body.market not in ("A", "HK", "US") or body.version not in ("v1", "v2", "v3"):
+    if body.market not in ("A", "HK", "US"):
         raise HTTPException(status_code=400, detail="市场或版本不正确")
+    try:
+        world().version(body.version)
+    except KeyError:
+        raise HTTPException(status_code=400, detail="没有这个模型") from None
     name = re.sub(r"[<>&]", "", body.name).strip() or "未命名"
     try:
         world().create_sim(name, body.version, float(body.initial), body.market)
@@ -289,8 +316,12 @@ def refresh_screen(request: Request):
 
 @api.get("/api/report")
 def report(market: str = "A", version: str = "v3"):
-    if market not in ("A", "HK", "US") or version not in ("v1", "v2", "v3"):
+    if market not in ("A", "HK", "US"):
         raise HTTPException(status_code=400, detail="市场或版本不正确")
+    try:
+        world().version(version)
+    except KeyError:
+        raise HTTPException(status_code=400, detail="没有这个模型") from None
     return world().report_view(market, version)
 
 

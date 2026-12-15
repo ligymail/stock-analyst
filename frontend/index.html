@@ -413,6 +413,7 @@ svg text.axb{font-family:var(--sans);font-size:10px;fill:#a6a29a}
       <div class="tb-chip hide-sm" id="phaseNote" style="border-color:transparent;background:#f1efe9"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 8v4l2.5 2.5"/><circle cx="12" cy="12" r="9"/></svg><span id="phaseText">非交易日，展示 T−1 收盘</span></div>
       <div class="iconbtn" title="刷新"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg></div>
       <div class="iconbtn" title="站内通知"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge">3</span></div>
+      <input id="modelFile" type="file" accept=".json,application/json" hidden />
       <div class="userbox">
         <button class="avatar" id="userBtn" type="button" title="账户"> </button>
         <div class="usermenu" id="userMenu">
@@ -1057,9 +1058,14 @@ function layerBand(cards){
         '</div></div>';
     }).join('')+'</div>';
 }
+function modelBanner(){
+  if(!window.MODEL_ERR) return '';
+  var s=String(window.MODEL_ERR).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  return '<div class="warnbox" style="margin-bottom:10px"><div class="w"><span>'+s+'</span></div></div>';
+}
 function btList(){
   var stats='<div class="stats" style="grid-template-columns:repeat(4,1fr)">'+
-    '<div class="stat"><div class="l">策略版本</div><div class="v">3<small>个</small></div></div>'+
+    '<div class="stat"><div class="l">策略版本</div><div class="v">'+VERSIONS.length+'<small>个</small></div></div>'+
     '<div class="stat"><div class="l">回测运行</div><div class="v">12<small>次</small></div><div class="bar"><i style="width:48%"></i></div></div>'+
     '<div class="stat"><div class="l">本月新增</div><div class="v">2<small>次</small></div></div>'+
     '<div class="stat"><div class="l">失败任务</div><div class="v" style="color:var(--up)">1<small>次</small></div></div></div>';
@@ -1072,7 +1078,7 @@ function btList(){
       '<div class="tbwrap"><table class="tb tight"><thead><tr><th style="width:60px">版本</th><th style="width:36%">说明</th><th style="width:120px">创建时间</th>'+
       '<th style="width:70px">哈希</th><th style="width:78px">被引用</th><th style="width:92px">最近运行</th><th style="width:132px">操作</th></tr></thead><tbody>'+
       VERSIONS.map(function(x,i){return '<tr><td class="num" style="color:var(--ink);font-weight:600">'+x.v+'</td>'+
-        '<td class="nm">'+x.d+'</td><td class="mini num">'+x.t+'</td><td class="pill2">'+x.h+'</td>'+
+        '<td class="nm">'+String(x.d).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')+'</td><td class="mini num">'+x.t+'</td><td class="pill2">'+x.h+'</td>'+
         '<td><span class="chip p">'+x.res+' 处</span></td><td class="mini num">12-11 18:24</td>'+
         '<td><div class="rowact"><button class="btn sm" data-btopen="strategy">打开详情</button><button class="btn sm">复制</button><button class="btn sm">'+ico('trash',12)+'</button></div></td></tr>'}).join('')+
       '</tbody></table></div></div>';
@@ -1096,8 +1102,8 @@ function btList(){
   var note='<div style="margin-top:10px;font-size:11.5px;color:var(--muted)">列表层只做概览、集合与跳转；点「打开详情 / 打开报告」进入对应的详情页签。</div>';
   return btTabs()+'<div class="phead"><div><div class="h">策略回测</div></div>'+
     '<div class="s">定义策略 → 运行回测 → 查看报告（历史验证）</div>'+
-    '<div class="acts"><span class="chip ghost">'+asOf().text+'</span></div></div>'+
-    stats+seg+body+band+note;
+    '<div class="acts"><button class="btn sm" data-example="1">下载示例</button><button class="btn pri" data-import="backtest">导入模型并回测</button><span class="chip ghost">'+asOf().text+'</span></div></div>'+
+    modelBanner()+stats+seg+body+band+note;
 }
 function btStrategy(){
   var left='<div class="card"><div class="chead"><span class="t">策略 '+VERSIONS[btVer].v+'</span><span class="chip p">不可变</span>'+
@@ -1472,8 +1478,8 @@ function simList(){
   var discl='<div style="margin-top:10px;font-size:11.5px;color:var(--muted)">模拟盘使用虚拟资金，不产生真实委托、不接入券商通道；所有结果仅供研究辅助，不构成投资建议。</div>';
   return simTabs()+'<div class="phead"><div><div class="h">模拟盘</div></div>'+
     '<div class="s">用真实行情驱动虚拟账户自动交易 · 多实例并行且互相隔离</div>'+
-    '<div class="acts"><span class="chip ghost">运行中 '+running+' / 上限 5</span><button class="btn pri" data-simnew="1">'+ico('plus',13)+'新建模拟盘</button></div></div>'+
-    stats+cards+warn+discl;
+    '<div class="acts"><span class="chip ghost">运行中 '+running+' / 上限 5</span><button class="btn" data-import="sim">导入模型并启动</button><button class="btn pri" data-simnew="1">'+ico('plus',13)+'新建模拟盘</button></div></div>'+
+    modelBanner()+stats+cards+warn+discl;
 }
 function simDetail(){
   var s=SIMS[simSel];

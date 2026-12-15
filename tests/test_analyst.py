@@ -183,6 +183,16 @@ class AnalystTest(unittest.TestCase):
         self.assertAlmostEqual(raw_close[-1], qfq_close[-1], places=2)
         self.assertNotAlmostEqual(raw_close[10], qfq_close[10], places=2)
 
+    def test_model_file_is_rules_not_code(self):
+        from backend.modelfile import compile_model, example_model
+
+        model = compile_model(example_model())
+        self.assertRegex(model["version"], r"^m[0-9a-f]{6}$")
+        self.assertEqual(compile_model(example_model())["version"], model["version"])
+        with self.assertRaises(ValueError) as caught:
+            compile_model({"entry": [{"id": "exec", "source": "os.system('ls')"}]})
+        self.assertIn("不执行代码", str(caught.exception))
+
     def test_watch_survives_a_new_world(self):
         self.world.add_watch("600900", "持久化")
         save_user_state(7, self.world.export_state())
@@ -248,6 +258,37 @@ class ApiTest(unittest.TestCase):
         beta_watch = beta.get("/api/bootstrap").json()["watch"]
         self.assertFalse(any(row["c"] == "600900" for row in beta_watch))
         self.assertTrue(any(row["c"] == "600900" for row in alpha.get("/api/bootstrap").json()["watch"]))
+
+    def test_imported_model_runs_in_backtest_and_sim(self):
+        from fastapi.testclient import TestClient
+
+        from backend.app import app
+        from backend.modelfile import example_model
+
+        sample = example_model()
+        rejected = self.client.post("/api/models", json={"entry": [{"id": "exec", "source": "print(1)"}]})
+        self.assertEqual(rejected.status_code, 400)
+        self.assertIn("不执行代码", rejected.json()["detail"])
+        imported = self.client.post("/api/models", json=sample)
+        self.assertEqual(imported.status_code, 200)
+        version = imported.json()["imported"]
+        self.assertTrue(version.startswith("m"))
+        self.assertIn(version, [row["v"] for row in imported.json()["versions"]])
+        self.assertEqual(self.client.post("/api/models", json=sample).json()["imported"], version)
+        report = self.client.get("/api/report", params={"market": "A", "version": version})
+        self.assertEqual(report.status_code, 200, report.text)
+        self.assertEqual(report.json()["version"], version)
+        self.assertNotIn("12.40", report.json()["ann"])
+        self.assertIn("28", str(report.json()["rules"]))
+        started = self.client.post("/api/sim", json={"name": "示例超卖", "version": version, "initial": 1000000, "market": "A"})
+        self.assertEqual(started.status_code, 200)
+        self.assertTrue(any(sim["v"] == version for sim in started.json()["sims"]))
+        other = TestClient(app)
+        self.assertEqual(other.post("/api/auth/register", json={"username": "modelb", "password": "secret12"}).status_code, 200)
+        other_versions = [row["v"] for row in other.get("/api/bootstrap").json()["versions"]]
+        self.assertNotIn(version, other_versions)
+        mine = [row["v"] for row in self.client.get("/api/bootstrap").json()["versions"]]
+        self.assertIn(version, mine)
 
     def test_watch_notify_quote_report_and_export(self):
         added = self.client.post("/api/watch", json={"code": "600900", "group": "测试"})
