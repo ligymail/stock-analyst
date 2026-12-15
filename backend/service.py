@@ -282,6 +282,7 @@ class World:
                 "name": "金叉超卖反转",
                 "entry": v3["entry"],
                 "scope": "全市场",
+                "markets": ["A", "HK", "US"],
                 "sched": "每日收盘后",
                 "src": f"引用 策略 {v3['version']}",
                 "version": v3["version"],
@@ -295,6 +296,7 @@ class World:
                     {"id": "sentiment", "op": ">", "value": 60},
                 ],
                 "scope": "全市场",
+                "markets": ["A"],
                 "sched": "每日收盘后",
                 "src": "自定义",
                 "version": None,
@@ -307,6 +309,7 @@ class World:
                     {"id": "ma_up", "n": 20},
                 ],
                 "scope": "自选股",
+                "markets": ["A", "HK", "US"],
                 "sched": "每周一",
                 "src": "自定义",
                 "version": None,
@@ -319,7 +322,10 @@ class World:
     def _run_filter(self, flt: dict) -> dict:
         started = time.perf_counter()
         rows = []
-        for market in ("A", "HK", "US"):
+        markets = [m for m in (flt.get("markets") or ["A", "HK", "US"]) if m in ("A", "HK", "US")]
+        if not markets:
+            markets = ["A", "HK", "US"]
+        for market in markets:
             as_of = self.health[market].get("screen_date")
             if not as_of:
                 continue
@@ -804,15 +810,24 @@ class World:
         ]
         return [{"s": src, "t": title, "time": as_of[5:] + " 18:00", "k": "a"} for title, src in titles]
 
+    def _market_labels(self, markets: list[str] | None) -> str:
+        order = [m for m in ("A", "HK", "US") if m in (markets or ("A", "HK", "US"))]
+        if not order or len(order) == 3:
+            return "A / 港 / 美"
+        return " / ".join(MARKETS[m].label for m in order)
+
     def _filter_cards(self) -> list[dict]:
         cards = []
         for flt in self.filters:
             run = self.screen_runs[flt["id"]]
+            markets = [m for m in (flt.get("markets") or ["A", "HK", "US"]) if m in ("A", "HK", "US")]
             cards.append({
                 "id": flt["id"],
                 "name": flt["name"],
                 "cond": self._cond_text(flt["entry"]),
                 "scope": flt["scope"],
+                "markets": markets or ["A", "HK", "US"],
+                "market_label": self._market_labels(markets),
                 "last": run["at"],
                 "n": len(run["rows"]),
                 "sched": flt["sched"],

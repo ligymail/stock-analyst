@@ -26,6 +26,9 @@ function applyLive(snap) {
   HOME = snap.home;
   HOME_ROWS = snap.home.rows;
   WATCH = snap.watch;
+  if (Array.isArray(WATCH) && typeof rememberWatchGroup === "function") {
+    WATCH.forEach(function (w) { if (w && w.g) rememberWatchGroup(w.g); });
+  }
   SYMBOLS = snap.symbols;
   QUOTES = snap.quotes;
   FILTERS = snap.filters;
@@ -70,7 +73,7 @@ function barsFor(code) {
   var q = QUOTES[code];
   var bars = (q && q.bars) ? q.bars.slice() : [];
   if (!bars.length) return bars;
-  if (period === "日线") return bars.slice(-60);
+  if (period === "日线") return bars.slice(-180);
   var out = [];
   var cur = null;
   function key(d) {
@@ -84,7 +87,7 @@ function barsFor(code) {
   bars.forEach(function (b) {
     var k = key(b.d);
     if (!cur || cur._k !== k) {
-      cur = { _k: k, d: b.d, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v || 0, ma5: null, ma10: null, ma20: null, dif: null, dea: null, hist: null, rsi14: null };
+      cur = { _k: k, d: b.d, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v || 0, ma5: null, ma10: null, ma20: null };
       out.push(cur);
     } else {
       cur.h = Math.max(cur.h, b.h);
@@ -97,118 +100,10 @@ function barsFor(code) {
   return out;
 }
 
-function paintSeries(host, close, open, high, low, extra) {
-  extra = extra || {};
-  var n = close.length;
-  if (!n) { host.innerHTML = ""; return; }
-  var w = host.clientWidth || 700;
-  var narrow = w < 620;
-  var h = narrow ? 300 : 396;
-  var m5 = extra.ma5 || [], m10 = extra.ma10 || [], m20 = extra.ma20 || [];
-  var dif = extra.dif || [], dea = extra.dea || [], hist = extra.hist || [];
-  var rsi = extra.rsi14 || [];
-  var vol = extra.vol || close.map(function () { return 0; });
-  var dates = extra.dates || [];
-  var L = 44, Rp = 62, T = 14, PH = narrow ? 150 : 228, VH = narrow ? 44 : 62, VY = narrow ? 172 : 256, MY = narrow ? 232 : 328;
-  var pw = w - L - Rp, iw = pw / n;
-  var mx = Math.max.apply(null, high), mn = Math.min.apply(null, low);
-  if (mx === mn) { mx += 1; mn -= 1; }
-  var pad = (mx - mn) * 0.08;
-  mx += pad; mn -= pad;
-  function X(i) { return L + i * iw + iw / 2; }
-  function Y(v) { return T + (mx - v) / (mx - mn) * PH; }
-  var s = '<svg class="ksvg" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">';
-  s += '<rect x="0" y="0" width="' + w + '" height="' + h + '" fill="#fff"/>';
-  for (var g = 0; g <= 4; g++) {
-    var y = T + g * PH / 4, val = mx - (mx - mn) * g / 4;
-    s += '<line x1="' + L + '" y1="' + y + '" x2="' + (w - Rp) + '" y2="' + y + '" stroke="#f0ece2"/>';
-    s += '<text x="' + (w - Rp + 7) + '" y="' + (y + 3.5) + '" class="ax">' + val.toFixed(1) + "</text>";
-  }
-  var bw = Math.max(1.4, Math.min(7, iw * 0.56));
-  for (var i = 0; i < n; i++) {
-    var x = X(i), up = close[i] >= open[i], col = up ? "#d0342c" : "#1f9d55";
-    s += '<line x1="' + x + '" y1="' + Y(high[i]) + '" x2="' + x + '" y2="' + Y(low[i]) + '" stroke="' + col + '"/>';
-    var top = Math.min(Y(open[i]), Y(close[i])), hh = Math.max(1.2, Math.abs(Y(close[i]) - Y(open[i])));
-    s += '<rect x="' + (x - bw / 2) + '" y="' + top + '" width="' + bw + '" height="' + hh + '" fill="' + col + '"/>';
-  }
-  function line(arr, color) {
-    var d = "", started = false;
-    for (var k = 0; k < arr.length; k++) {
-      if (arr[k] == null) continue;
-      d += (started ? "L" : "M") + X(k).toFixed(1) + " " + Y(arr[k]).toFixed(1) + " ";
-      started = true;
-    }
-    return d ? '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="1.4"/>' : "";
-  }
-  if (period === "日线") {
-    s += line(m5, "#c97b3f") + line(m10, "#3f6d8c") + line(m20, "#8a5cf6");
-  }
-  var vmax = Math.max.apply(null, vol.concat([1]));
-  for (var i2 = 0; i2 < n; i2++) {
-    var hh2 = vol[i2] / vmax * VH;
-    s += '<rect x="' + (X(i2) - bw / 2) + '" y="' + (VY + VH - hh2) + '" width="' + bw + '" height="' + hh2 + '" fill="' + (close[i2] >= open[i2] ? "#d0342c" : "#1f9d55") + '" opacity="0.62"/>';
-  }
-  var absHist = hist.map(function (v) { return v == null ? 0 : Math.abs(v); });
-  var mm = Math.max.apply(null, absHist.concat([0.0001]));
-  for (var i3 = 0; i3 < n; i3++) {
-    if (hist[i3] == null) continue;
-    var val = hist[i3] / mm * 18;
-    s += '<rect x="' + (X(i3) - bw / 2) + '" y="' + (MY + 26 - Math.abs(val)) + '" width="' + bw + '" height="' + Math.abs(val) + '" fill="' + (val >= 0 ? "#d0342c" : "#1f9d55") + '" opacity="0.55"/>';
-  }
-  function mline(arr, color) {
-    var d = "", st = false;
-    for (var k = 0; k < arr.length; k++) {
-      if (arr[k] == null) continue;
-      d += (st ? "L" : "M") + X(k).toFixed(1) + " " + (MY + 26 - (arr[k] / mm) * 18).toFixed(1) + " ";
-      st = true;
-    }
-    return d ? '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="1.3"/>' : "";
-  }
-  if (period === "日线") s += mline(dif, "#8E2B2F") + mline(dea, "#b06367");
-  var step = Math.max(1, Math.floor(n / 6));
-  var marks = [];
-  for (var d2 = 0; d2 < n; d2 += step) marks.push(d2);
-  if (marks[marks.length - 1] !== n - 1) marks.push(n - 1);
-  marks.forEach(function (di) {
-    var label = (dates[di] || "").slice(5);
-    s += '<text x="' + X(di) + '" y="' + (h - 6) + '" class="ax" text-anchor="middle">' + label + "</text>";
-  });
-  s += '<g class="cross" style="display:none"><line class="cx" y1="' + T + '" y2="' + (VY + VH) + '" stroke="#9aa0a6" stroke-dasharray="3 3"/><line class="cy" x1="' + L + '" x2="' + (w - Rp) + '" stroke="#9aa0a6" stroke-dasharray="3 3"/></g></svg>';
-  host.innerHTML = s;
-  var svg = host.querySelector("svg"), cross = host.querySelector(".cross"), tip = host.querySelector(".ktip");
-  if (!svg || !tip) return;
-  svg.addEventListener("mousemove", function (ev) {
-    var r = svg.getBoundingClientRect();
-    var sx = (ev.clientX - r.left) * (w / r.width);
-    var idx = Math.round((sx - L - iw / 2) / iw);
-    if (idx < 0) idx = 0;
-    if (idx > n - 1) idx = n - 1;
-    cross.style.display = "";
-    cross.querySelector(".cx").setAttribute("x1", X(idx));
-    cross.querySelector(".cx").setAttribute("x2", X(idx));
-    var yv = Y(close[idx]);
-    cross.querySelector(".cy").setAttribute("y1", yv);
-    cross.querySelector(".cy").setAttribute("y2", yv);
-    tip.style.display = "block";
-    tip.style.left = Math.min(r.width - 190, Math.max(4, (X(idx) / w) * r.width - 88)) + "px";
-    tip.style.top = Math.max(2, (yv / h) * r.height - 96) + "px";
-    function f(v) { return v == null ? "—" : Number(v).toFixed(2); }
-    tip.innerHTML = '<div class="kt">' + (dates[idx] || "") + "</div>" +
-      '<div class="kr"><span>开</span><b>' + open[idx].toFixed(2) + "</b><span>高</span><b>" + high[idx].toFixed(2) + "</b></div>" +
-      '<div class="kr"><span>收</span><b>' + close[idx].toFixed(2) + "</b><span>低</span><b>" + low[idx].toFixed(2) + "</b></div>" +
-      '<div class="kr"><span>MA5</span><b>' + f(m5[idx]) + "</b><span>MA20</span><b>" + f(m20[idx]) + "</b></div>" +
-      '<div class="kr"><span>RSI14</span><b>' + f(rsi[idx]) + "</b><span>DIF</span><b>" + f(dif[idx]) + "</b></div>";
-  });
-  svg.addEventListener("mouseleave", function () { cross.style.display = "none"; tip.style.display = "none"; });
-}
-
 function installCharts() {
   var prevBuild = buildChart;
   buildChart = function (host) {
-    var list = quoteTab === "筛选结果"
-      ? SCREEN_ROWS.filter(function (w) { return !w.m || w.m === mkt; })
-      : WATCH.filter(function (w) { return w.m === mkt; });
-    if (!list.length) list = WATCH;
+    var list = typeof quoteUniverse === "function" ? quoteUniverse() : (WATCH || []).slice();
     if (window.QUOTE_PIN) {
       var pin = null;
       for (var pi = 0; pi < list.length; pi++) if (list[pi].c === QUOTE_PIN) pin = list[pi];
@@ -217,23 +112,19 @@ function installCharts() {
     }
     var s = list[quoteStock] || list[0];
     var bars = s ? barsFor(s.c) : [];
-    if (!bars.length) { prevBuild(host); return; }
-    paintSeries(host,
-      bars.map(function (b) { return b.c; }),
-      bars.map(function (b) { return b.o; }),
-      bars.map(function (b) { return b.h; }),
-      bars.map(function (b) { return b.l; }),
-      {
-        ma5: bars.map(function (b) { return b.ma5; }),
-        ma10: bars.map(function (b) { return b.ma10; }),
-        ma20: bars.map(function (b) { return b.ma20; }),
-        dif: bars.map(function (b) { return b.dif; }),
-        dea: bars.map(function (b) { return b.dea; }),
-        hist: bars.map(function (b) { return b.hist; }),
-        rsi14: bars.map(function (b) { return b.rsi14; }),
-        vol: bars.map(function (b) { return b.v || 0; }),
-        dates: bars.map(function (b) { return b.d; })
-      });
+    if (!bars.length) {
+      if (window.KLine && window.KLine.available()) {
+        window.KLine.render(host, window.KLine.mockBars(120, 11, 100), { period: period });
+      } else {
+        prevBuild(host);
+      }
+      return;
+    }
+    if (window.KLine && window.KLine.available()) {
+      window.KLine.render(host, bars, { period: period, hideMa: period !== "日线" });
+      return;
+    }
+    prevBuild(host);
   };
   var prevEq = eqChart;
   eqChart = function (host) {
@@ -375,10 +266,7 @@ function bootAnalyst() {
   }
     function currentQuoteCode() {
     if (window.QUOTE_PIN) return QUOTE_PIN;
-    var list = quoteTab === "筛选结果"
-      ? SCREEN_ROWS.filter(function (w) { return !w.m || w.m === mkt; })
-      : WATCH.filter(function (w) { return w.m === mkt; });
-    if (!list.length) list = WATCH;
+    var list = typeof quoteUniverse === "function" ? quoteUniverse() : (WATCH || []).slice();
     var s = list[quoteStock] || list[0];
     return s ? s.c : "";
   }
@@ -454,6 +342,22 @@ function bootAnalyst() {
     });
   }
   document.addEventListener("click", function (e) {
+    var refresh = e.target.closest("#refreshBtn");
+    if (refresh) {
+      refresh.classList.add("spin");
+      reloadSnap().catch(function () {}).finally(function () {
+        refresh.classList.remove("spin");
+      });
+      return;
+    }
+    var inbox = e.target.closest("#inboxBtn");
+    if (inbox) {
+      cur = "notify";
+      notifyTab = "detail";
+      syncNav();
+      render();
+      return;
+    }
     var imp = e.target.closest("[data-import]");
     if (imp) {
       importMode = imp.getAttribute("data-import") || "backtest";
@@ -583,34 +487,10 @@ function bootAnalyst() {
     }
     var stop = e.target.closest("[data-simstop]");
     if (stop) { postJSON("/api/sim/" + stop.getAttribute("data-simstop") + "/stop").then(reloadSnap).catch(function () {}); return; }
-    var newGroup = e.target.closest("[data-watch-newgroup]");
-    if (newGroup) {
-      var created = window.prompt("新分组名称", "长期看好");
-      if (created) {
-        created = created.replace(/[<>&]/g, "").trim().slice(0, 20);
-        if (created) { watchGroup = created; render(); }
-      }
-      return;
-    }
-    var watchAdd = e.target.closest("[data-watch-add]");
-    if (watchAdd) {
-      var query = window.prompt("输入代码或名称加入自选", "");
-      if (!query) return;
-      query = String(query).trim();
-      var hit = null;
-      SYMBOLS.forEach(function (s) {
-        if (hit) return;
-        if (s.c === query.toUpperCase() || s.n.indexOf(query) >= 0) hit = s;
-      });
-      if (!hit) {
-        window.alert("样本中没有这只股票");
-        return;
-      }
-      var group = watchGroup === "全部" ? "观察池" : watchGroup;
-      postJSON("/api/watch", { code: hit.c, group: group }).then(function () {
-        watchGroup = group;
-        return reloadSnap();
-      }).catch(function () {});
+    // 新建分组 / 添加自选改由页内 composer 处理（不使用 window.prompt，嵌入预览里会被拦截）
+    if (e.target.closest("[data-watch-newgroup]") || e.target.closest("[data-watch-add]") ||
+        e.target.closest("[data-watch-group-save]") || e.target.closest("[data-watch-add-save]") ||
+        e.target.closest("[data-watch-composer-cancel]")) {
       return;
     }
     var watch = e.target.closest("[data-watch]");

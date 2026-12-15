@@ -210,6 +210,22 @@ def live_js():
     return FileResponse(FRONTEND / "live.js", media_type="text/javascript")
 
 
+@app.get("/kline.js")
+def kline_js():
+    return FileResponse(FRONTEND / "kline.js", media_type="text/javascript")
+
+
+@app.get("/vendor/{name}")
+def vendor_asset(name: str):
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+        raise HTTPException(status_code=404, detail="没有这个文件")
+    path = FRONTEND / "vendor" / name
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="没有这个文件")
+    media = "text/javascript" if name.endswith(".js") else "application/octet-stream"
+    return FileResponse(path, media_type=media)
+
+
 class AuthIn(BaseModel):
     username: str = ""
     password: str = ""
