@@ -885,10 +885,11 @@ function viewWatch(){
   WATCH.forEach(function(w){if(w.g&&!seen[w.g]){seen[w.g]=1;groups.push(w.g);}});
   if(groups.length===1) groups=['全部','策略 A','策略 B','观察池'];
   var rows=WATCH.filter(function(w){return watchGroup==='全部'||w.g===watchGroup;});
-  var left='<div class="card"><div class="chead"><span class="t">分组</span><div class="r"><button class="btn sm">'+ico('plus',12)+'</button></div></div>'+
+  var left='<div class="card"><div class="chead"><span class="t">分组</span><div class="r"><button class="btn sm" data-watch-newgroup="1">'+ico('plus',12)+'</button></div></div>'+
     groups.map(function(g){
       var n=g==='全部'?WATCH.length:WATCH.filter(function(w){return w.g===g;}).length;
-      return '<div class="gitem'+(watchGroup===g?' on':'')+'" data-g="'+g+'"><span>'+g+'</span><span class="num" style="color:var(--muted)">'+n+'</span></div>';
+      var label=String(g).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+      return '<div class="gitem'+(watchGroup===g?' on':'')+'" data-g="'+String(g).replace(/"/g,'&quot;')+'"><span>'+label+'</span><span class="num" style="color:var(--muted)">'+n+'</span></div>';
     }).join('')+
     '<div class="chead" style="margin-top:6px"><span class="t" style="font-size:12px">导入 / 导出</span></div>'+
     '<div style="padding:0 12px 12px;display:flex;gap:6px"><button class="btn sm" style="flex:1" data-export="watch">导出 CSV</button></div></div>';
@@ -897,8 +898,8 @@ function viewWatch(){
       chg(w.ch)+'<span class="mini">'+MKT[w.m].cur+'</span></div>'+
       '<div class="esbar"><i style="width:'+(w.es==null?0:w.es)+'%;background:'+(w.es==null?'#c9c4b8':(w.es>=60?'#d0342c':(w.es>=40?'#b7791f':'#1f9d55')))+'"></i></div></div>';
   }).join('')+'</div>';
-  var tb='<div class="card"><div class="chead"><span class="t">'+watchGroup+'</span><span class="chip t">'+rows.length+' 只</span>'+
-    '<div class="r"><button class="btn sm">'+ico('filter',12)+'排序：涨跌幅</button><button class="btn sm">'+ico('plus',12)+'添加</button></div></div>'+
+  var tb='<div class="card"><div class="chead"><span class="t">'+String(watchGroup).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')+'</span><span class="chip t">'+rows.length+' 只</span>'+
+    '<div class="r"><button class="btn sm">'+ico('filter',12)+'排序：涨跌幅</button><button class="btn sm" data-watch-add="1">'+ico('plus',12)+'添加</button></div></div>'+
     '<div class="tbwrap"><table class="tb"><thead><tr><th style="width:34px"></th><th style="width:56px">市场</th><th style="width:74px">代码</th><th style="width:120px">名称</th>'+
     '<th class="r" style="width:88px">涨跌幅</th><th style="width:110px">情绪分</th><th style="width:92px">最后更新</th><th style="width:96px">分组</th><th style="width:86px">备注</th><th>操作</th></tr></thead><tbody>'+
     rows.map(function(w,i){
@@ -906,7 +907,7 @@ function viewWatch(){
       '<td><span class="chip '+(w.m==='A'?'p':(w.m==='HK'?'b':'t'))+'">'+MKT[w.m].label+'</span></td>'+
       '<td class="code">'+rowSuffix(w)+'</td><td class="nm">'+w.n+'</td><td class="r">'+chg(w.ch)+'</td>'+
       '<td><div style="display:flex;align-items:center;gap:7px"><span class="num" style="width:22px">'+(w.es==null?'—':w.es)+'</span><div class="esbar" style="width:56px;margin:0"><i style="width:'+(w.es==null?0:w.es)+'%;background:'+(w.es==null?'#c9c4b8':(w.es>=60?'#d0342c':(w.es>=40?'#b7791f':'#1f9d55')))+'"></i></div></div></td>'+
-      '<td class="mini num">'+(w.date||((window.HEALTH&&HEALTH[w.m]&&HEALTH[w.m].date)||'2026-12-11'))+'</td><td><span class="chip t">'+w.g+'</span></td><td class="mini">'+(w.note||'—')+'</td>'+
+      '<td class="mini num">'+(w.date||((window.HEALTH&&HEALTH[w.m]&&HEALTH[w.m].date)||'2026-12-11'))+'</td><td><span class="chip t">'+String(w.g||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')+'</span></td><td class="mini">'+(w.note||'—')+'</td>'+
       '<td><div class="rowact"><button class="btn sm" data-openstock="'+w.c+'">研究</button><button class="btn sm" data-unwatch="'+w.c+'">'+ico('trash',12)+'</button></div></td></tr>';
     }).join('')+'</tbody></table></div>'+
     '<div class="bulk"><span>已选 <b class="num">0</b> 只</span><button class="btn sm">批量分组</button><button class="btn sm">批量设为通知</button>'+

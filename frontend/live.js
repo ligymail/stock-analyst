@@ -536,8 +536,42 @@ function bootAnalyst() {
     }
     var stop = e.target.closest("[data-simstop]");
     if (stop) { postJSON("/api/sim/" + stop.getAttribute("data-simstop") + "/stop").then(reloadSnap).catch(function () {}); return; }
+    var newGroup = e.target.closest("[data-watch-newgroup]");
+    if (newGroup) {
+      var created = window.prompt("新分组名称", "长期看好");
+      if (created) {
+        created = created.replace(/[<>&]/g, "").trim().slice(0, 20);
+        if (created) { watchGroup = created; render(); }
+      }
+      return;
+    }
+    var watchAdd = e.target.closest("[data-watch-add]");
+    if (watchAdd) {
+      var query = window.prompt("输入代码或名称加入自选", "");
+      if (!query) return;
+      query = String(query).trim();
+      var hit = null;
+      SYMBOLS.forEach(function (s) {
+        if (hit) return;
+        if (s.c === query.toUpperCase() || s.n.indexOf(query) >= 0) hit = s;
+      });
+      if (!hit) {
+        window.alert("样本中没有这只股票");
+        return;
+      }
+      var group = watchGroup === "全部" ? "观察池" : watchGroup;
+      postJSON("/api/watch", { code: hit.c, group: group }).then(function () {
+        watchGroup = group;
+        return reloadSnap();
+      }).catch(function () {});
+      return;
+    }
     var watch = e.target.closest("[data-watch]");
-    if (watch) { postJSON("/api/watch", { code: watch.getAttribute("data-watch") }).then(reloadSnap).catch(function () {}); return; }
+    if (watch) {
+      var g = watchGroup && watchGroup !== "全部" ? watchGroup : "观察池";
+      postJSON("/api/watch", { code: watch.getAttribute("data-watch"), group: g }).then(reloadSnap).catch(function () {});
+      return;
+    }
     var an = e.target.closest("[data-analyze]");
     if (an) {
       var code = an.getAttribute("data-analyze");
