@@ -6,10 +6,9 @@ import hashlib
 import hmac
 import re
 import secrets
-import sqlite3
 import time
 
-from backend.store import connect
+from backend.store import connect, is_unique_violation
 
 COOKIE = "analyst_session"
 SESSION_SECONDS = 14 * 24 * 3600
@@ -41,6 +40,17 @@ def _password_ok(password: str, salt_hex: str | None, hash_hex: str | None) -> b
     return hmac.compare_digest(digest, expected) and hash_hex is not None
 
 
+def _row_get(row, key: str):
+    if row is None:
+        return None
+    if isinstance(row, dict):
+        return row[key]
+    try:
+        return row[key]
+    except (TypeError, KeyError):
+        return row[0]
+
+
 def register_user(username: str, password: str) -> dict:
     name = validate_username(username)
     secret = validate_password(password)
@@ -49,13 +59,19 @@ def register_user(username: str, password: str) -> dict:
     created = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     try:
         with connect() as conn:
-            cur = conn.execute(
-                "INSERT INTO users (username, username_key, password_hash, salt, created_at) VALUES (?, ?, ?, ?, ?)",
+            row = conn.execute(
+                """
+                INSERT INTO users (username, username_key, password_hash, salt, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                RETURNING id
+                """,
                 (name, name.casefold(), digest, salt.hex(), created),
-            )
-            user_id = int(cur.lastrowid)
-    except sqlite3.IntegrityError as exc:
-        raise ValueError("这个用户名已经注册") from exc
+            ).fetchone()
+            user_id = int(_row_get(row, "id"))
+    except Exception as exc:
+        if is_unique_violation(exc):
+            raise ValueError("这个用户名已经注册") from exc
+        raise
     return {"id": user_id, "username": name}
 
 
@@ -67,9 +83,9 @@ def authenticate(username: str, password: str) -> dict | None:
             "SELECT id, username, password_hash, salt FROM users WHERE username_key = ?",
             (name.casefold(),),
         ).fetchone()
-    if row is None or not _password_ok(secret, row["salt"], row["password_hash"]):
+    if row is None or not _password_ok(secret, _row_get(row, "salt"), _row_get(row, "password_hash")):
         return None
-    return {"id": int(row["id"]), "username": row["username"]}
+    return {"id": int(_row_get(row, "id")), "username": _row_get(row, "username")}
 
 
 def _token_hash(token: str) -> str:
@@ -110,7 +126,7 @@ def user_from_token(token: str | None) -> dict | None:
         ).fetchone()
         if row is None:
             return None
-        if int(row["expires_at"]) <= now:
+        if int(_row_get(row, "expires_at")) <= now:
             conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_token_hash(token),))
             return None
-    return {"id": int(row["id"]), "username": row["username"]}
+    return {"id": int(_row_get(row, "id")), "username": _row_get(row, "username")}

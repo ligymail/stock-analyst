@@ -2346,10 +2346,28 @@ function afterRender(p){
         username: document.getElementById("authUser").value,
         password: pass.value
       })
-    }).then(function (r) { return r.json().then(function (data) { return { ok: r.ok, data: data }; }); })
-      .then(function (res) {
+    }).then(function (r) {
+      return r.text().then(function (text) {
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+        return { ok: r.ok, status: r.status, data: data };
+      });
+    }).then(function (res) {
         submit.disabled = false;
-        if (!res.ok) { err.textContent = (res.data && res.data.detail) || "没有完成"; return; }
+        if (!res.ok) {
+          var detail = res.data && res.data.detail;
+          if (Array.isArray(detail)) {
+            detail = detail.map(function (x) { return (x && x.msg) || ""; }).filter(Boolean).join("；");
+          }
+          if (typeof detail === "string" && detail) {
+            err.textContent = detail;
+          } else if (res.status >= 500) {
+            err.textContent = "账号服务暂时不可用，请稍后再试";
+          } else {
+            err.textContent = "没有完成";
+          }
+          return;
+        }
         pass.value = "";
         enter(res.data.user.name);
       })

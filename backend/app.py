@@ -296,15 +296,23 @@ def register(body: AuthIn, request: Request, response: Response):
     except ValueError as exc:
         status = 409 if "已经注册" in str(exc) else 400
         raise HTTPException(status_code=status, detail=str(exc)) from None
+    except Exception:
+        raise HTTPException(status_code=503, detail="账号服务暂时不可用，请稍后再试") from None
     return _set_session(response, user, request)
 
 
 @app.post("/api/auth/login")
 def login(body: AuthIn, request: Request, response: Response):
-    user = authenticate(body.username, body.password)
+    try:
+        user = authenticate(body.username, body.password)
+    except Exception:
+        raise HTTPException(status_code=503, detail="账号服务暂时不可用，请稍后再试") from None
     if user is None:
         raise HTTPException(status_code=401, detail="用户名或密码不正确")
-    return _set_session(response, user, request)
+    try:
+        return _set_session(response, user, request)
+    except Exception:
+        raise HTTPException(status_code=503, detail="账号服务暂时不可用，请稍后再试") from None
 
 
 @app.post("/api/auth/logout")
