@@ -257,6 +257,11 @@ class AnalystTest(unittest.TestCase):
     def test_portfolio_buy_sell_pnl_and_curve(self):
         from backend import portfolio as portfolio_lib
 
+        with self.assertRaises(ValueError):
+            portfolio_lib.normalize_fill(
+                {"side": "buy", "code": "510300", "name": "x", "market": "F", "date": "2099-01-01", "price": 4.0, "qty": 1, "fee": 0},
+                fill_id="future",
+            )
         fills = [
             portfolio_lib.normalize_fill(
                 {"side": "buy", "code": "510300", "name": "沪深300ETF", "market": "F", "date": "2026-01-05", "price": 4.0, "qty": 1000, "fee": 5},

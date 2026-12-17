@@ -302,14 +302,15 @@ svg text.axb{font-family:var(--sans);font-size:10px;fill:#a6a29a}
 .bt{display:grid;grid-template-columns:232px minmax(0,1fr) 262px;gap:12px;align-items:start}
 .bt2{display:grid;grid-template-columns:254px minmax(0,1fr);gap:12px;align-items:start}
 .bt3{display:grid;grid-template-columns:minmax(0,1fr) 296px;gap:12px;align-items:start}
-.form .f{margin-bottom:8px}
-.form label{display:block;font-size:10.5px;color:var(--muted);margin-bottom:3px}
+.form .f,.card .f{margin-bottom:8px}
+.form label,.card .f label{display:block;font-size:10.5px;color:var(--muted);margin-bottom:3px}
 .form .in{height:28px;border:1px solid var(--line);border-radius:7px;background:#fbfaf7;display:flex;align-items:center;justify-content:space-between;padding:0 9px;font-size:12px;color:var(--ink);font-family:var(--mono);white-space:nowrap;overflow:hidden}
 .form .in>span{overflow:hidden;text-overflow:ellipsis}
 .form .in.pl{font-family:var(--sans);color:var(--muted)}
-.form input,.form select{width:100%;height:30px;border:1px solid var(--line);border-radius:7px;background:#fbfaf7;padding:0 9px;font-size:12px;color:var(--ink);font-family:var(--mono);box-sizing:border-box}
-.form select{font-family:var(--sans)}
-.form .mini{font-size:10.5px;color:var(--muted);margin-top:3px;line-height:1.4}
+.form input,.form select,.card .f input,.card .f select{width:100%;height:30px;border:1px solid var(--line);border-radius:7px;background:#fbfaf7;padding:0 9px;font-size:12px;color:var(--ink);font-family:var(--mono);box-sizing:border-box;outline:none}
+.form select,.card .f select{font-family:var(--sans)}
+.form input:focus,.form select:focus,.card .f input:focus,.card .f select:focus{border-color:var(--primary-2);background:#fff;box-shadow:0 0 0 3px rgba(142,43,47,.10)}
+.form .mini,.card .f .mini{font-size:10.5px;color:var(--muted);margin-top:3px;line-height:1.4}
 .kpi4{display:grid;grid-template-columns:repeat(5,1fr);gap:1px;background:var(--line-2);border-bottom:1px solid var(--line)}
 .kpi4 .k{background:#fff;padding:9px 13px}
 .kpi4 .k .l{font-size:10.5px;color:var(--muted)}
@@ -828,7 +829,7 @@ function viewQuote(){
     list.map(function(w,i){
       return '<div class="wl-item'+(i===quoteStock?' on':'')+'" data-wi="'+i+'">'+
         '<div class="n">'+w.n+'</div><div>'+chg(w.ch)+'</div>'+
-        '<div class="c">'+marketChip(stockMarket(w))+' '+w.c+' · '+(w.cur||MKT[stockMarket(w)].cur)+'</div><div class="c" style="text-align:right">'+(w.g||'—')+'</div></div>';
+        '<div class="c">'+marketChip(stockMarket(w))+' '+w.c+' · '+(w.cur||MKT[stockMarket(w)].cur)+'</div><div class="c" style="text-align:right">'+(w.g?escAttr(w.g):'—')+'</div></div>';
     }).join('')+
     '<div style="padding:9px 12px"><button class="btn sm" style="width:100%" data-watch-add="1">'+ico('plus',12)+'添加股票</button>'+
     '<div class="mini" style="margin-top:7px;line-height:1.5">自选与筛选结果跨市场同列；分组、批量、备注在「自选股」页管理。</div></div></div>';
@@ -969,9 +970,13 @@ function viewWatch(){
   var left='<div class="card"><div class="chead"><span class="t">分组</span><div class="r"><button class="btn sm" data-watch-newgroup="1" title="新建分组">'+ico('plus',12)+'</button></div></div>'+
     composer+
     groups.map(function(g){
-      var n=g==='全部'?WATCH.length:WATCH.filter(function(w){return w.g===g;}).length;
-      var label=String(g).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-      return '<div class="gitem'+(watchGroup===g?' on':'')+'" data-g="'+String(g).replace(/"/g,'&quot;')+'"><span>'+label+'</span><span class="num" style="color:var(--muted)">'+n+'</span></div>';
+      var pool=(WATCH||[]).filter(function(w){
+        if(watchMarketFilter!=='ALL' && w.m && w.m!==watchMarketFilter) return false;
+        return true;
+      });
+      var n=g==='全部'?pool.length:pool.filter(function(w){return w.g===g;}).length;
+      var label=escAttr(g);
+      return '<div class="gitem'+(watchGroup===g?' on':'')+'" data-g="'+escAttr(g)+'"><span>'+label+'</span><span class="num" style="color:var(--muted)">'+n+'</span></div>';
     }).join('')+
     '<div class="chead" style="margin-top:6px"><span class="t" style="font-size:12px">交易市场</span></div>'+
     '<div style="padding:0 12px 10px;display:flex;flex-wrap:wrap;gap:6px">'+
@@ -1892,6 +1897,7 @@ function viewNotify(){
 var PORTFOLIO={summary:{cash:0,market_value:0,cost:0,unrealized:0,realized:0,equity:0,pnl:0,position_n:0,fill_n:0},positions:[],fills:[],curve:{dates:[],equity:[],market_value:[],cash:[]},as_of:null};
 var portSide='buy';
 var portErr='';
+var portDraft={market:'A',date:''};
 function portMoney(v){
   var n=Number(v||0);
   var s=n<0?'-':'';
@@ -1928,6 +1934,8 @@ function viewPortfolio(){
   var positions=PORTFOLIO.positions||[];
   var fills=PORTFOLIO.fills||[];
   var today=(window.HEALTH&&HEALTH.A&&HEALTH.A.date)||'2026-12-15';
+  if(!portDraft.date) portDraft.date=today;
+  var mk=portDraft.market||'A';
   var stats='<div class="stats" style="grid-template-columns:repeat(3,1fr)">'+
     '<div class="stat"><div class="l">总权益</div><div class="v num">'+(portMoney(S.equity))+'</div><div class="s">现金 + 持仓市值</div></div>'+
     '<div class="stat"><div class="l">持仓市值</div><div class="v num">'+portMoney(S.market_value)+'</div><div class="s">成本 '+portMoney(S.cost)+'</div></div>'+
@@ -1938,18 +1946,21 @@ function viewPortfolio(){
       '<button type="button" data-port-side="buy" class="'+(portSide==='buy'?'on':'')+'">买入</button>'+
       '<button type="button" data-port-side="sell" class="'+(portSide==='sell'?'on':'')+'">卖出</button></div>'+
     (portErr?'<div class="autherr" style="margin:0 12px 8px;display:block">'+escAttr(portErr)+'</div>':'')+
-    '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:0 12px 12px">'+
+    '<div class="form" style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:0 12px 12px">'+
       '<div class="f"><label>代码</label><input id="portCode" maxlength="12" placeholder="600519 / 510300" /></div>'+
       '<div class="f"><label>名称</label><input id="portName" maxlength="40" placeholder="可选，样本内自动带出" /></div>'+
-      '<div class="f"><label>市场</label><select id="portMarket"><option value="A">A 股</option><option value="HK">港股</option><option value="US">美股</option><option value="F">基金</option></select></div>'+
-      '<div class="f"><label>日期</label><input id="portDate" type="date" value="'+today+'" /></div>'+
+      '<div class="f"><label>市场</label><select id="portMarket">'+
+        [{id:'A',label:'A 股'},{id:'HK',label:'港股'},{id:'US',label:'美股'},{id:'F',label:'基金'}].map(function(o){
+          return '<option value="'+o.id+'"'+(mk===o.id?' selected':'')+'>'+o.label+'</option>';
+        }).join('')+'</select></div>'+
+      '<div class="f"><label>日期</label><input id="portDate" type="date" max="'+today+'" value="'+escAttr(portDraft.date||today)+'" /></div>'+
       '<div class="f"><label>价格</label><input id="portPrice" type="number" min="0" step="0.001" placeholder="成交价 / 净值" /></div>'+
       '<div class="f"><label>数量</label><input id="portQty" type="number" min="0" step="1" placeholder="股 / 份" /></div>'+
       '<div class="f"><label>手续费</label><input id="portFee" type="number" min="0" step="0.01" value="0" /></div>'+
       '<div class="f" style="grid-column:span 2"><label>备注</label><input id="portNote" maxlength="80" placeholder="可选" /></div></div>'+
     '<div style="padding:0 12px 14px;display:flex;gap:8px;align-items:center">'+
       '<button class="btn pri" data-port-submit="1">'+(portSide==='buy'?'登记买入':'登记卖出')+'</button>'+
-      '<span class="mini">卖出按 FIFO 扣减成本；总权益从 0 起算即累计盈亏</span></div></div>';
+      '<span class="mini">卖出按 FIFO 扣减成本；总权益从 0 起算即累计盈亏 · 日期不可晚于今天</span></div></div>';
   var posTb='<div class="card"><div class="chead"><span class="t">当前持仓</span><span class="s">'+positions.length+' 只</span></div>'+
     '<div class="tbwrap"><table class="tb"><thead><tr><th style="width:56px">市场</th><th style="width:74px">代码</th><th style="width:120px">名称</th>'+
     '<th class="r">数量</th><th class="r">成本价</th><th class="r">现价</th><th class="r">市值</th><th class="r">浮动盈亏</th><th class="r">收益率</th><th></th></tr></thead><tbody>'+
@@ -2118,6 +2129,8 @@ function afterRender(p){
         fee:feeEl?Number(feeEl.value||0):0,
         note:noteEl?String(noteEl.value||'').trim():''
       };
+      portDraft.market=market;
+      portDraft.date=body.date||portDraft.date;
       fetch('/api/portfolio/fill',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
         .then(function(r){
           return r.json().then(function(j){

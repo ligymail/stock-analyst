@@ -27,9 +27,12 @@ def normalize_fill(raw: dict, *, fill_id: str | None = None) -> dict:
         raise ValueError("缺少代码")
     trade_date = _s(raw.get("date"), 10)
     try:
-        date.fromisoformat(trade_date)
+        parsed = date.fromisoformat(trade_date)
     except ValueError as exc:
         raise ValueError("日期格式应为 YYYY-MM-DD") from exc
+    today = date.today()
+    if parsed > today:
+        raise ValueError("成交日期不能晚于今天")
     price = _f(raw.get("price"))
     qty = _f(raw.get("qty"))
     fee = _f(raw.get("fee"))

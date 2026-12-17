@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import os
 import re
 import threading
 import time
@@ -180,7 +181,18 @@ def _commit(request: Request, market: str = "A") -> dict:
     return snap
 
 
-def _set_session(response: Response, user: dict) -> dict:
+def _cookie_secure(request: Request) -> bool:
+    """仅在 HTTPS（含反代 X-Forwarded-Proto）时打 Secure，避免本地/TestClient 丢 Cookie。"""
+    forced = (os.environ.get("ANALYST_COOKIE_SECURE") or "").strip().lower()
+    if forced in ("1", "true", "yes"):
+        return True
+    if forced in ("0", "false", "no"):
+        return False
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
+    return proto == "https"
+
+
+def _set_session(response: Response, user: dict, request: Request) -> dict:
     token = open_session(user["id"])
     response.set_cookie(
         COOKIE,
@@ -188,6 +200,7 @@ def _set_session(response: Response, user: dict) -> dict:
         max_age=SESSION_SECONDS,
         httponly=True,
         samesite="lax",
+        secure=_cookie_secure(request),
         path="/",
     )
     return {"user": {"name": user["username"]}}
@@ -244,6 +257,12 @@ def index():
     return FileResponse(FRONTEND / "index.html")
 
 
+@app.get("/favicon.ico")
+def favicon():
+    # 避免浏览器默认请求刷 404；无单独图标文件时返回空图标。
+    return Response(content=b"", media_type="image/x-icon", status_code=204)
+
+
 @app.get("/live.js")
 def live_js():
     return FileResponse(FRONTEND / "live.js", media_type="text/javascript")
@@ -271,21 +290,21 @@ class AuthIn(BaseModel):
 
 
 @app.post("/api/auth/register")
-def register(body: AuthIn, response: Response):
+def register(body: AuthIn, request: Request, response: Response):
     try:
         user = register_user(body.username, body.password)
     except ValueError as exc:
         status = 409 if "已经注册" in str(exc) else 400
         raise HTTPException(status_code=status, detail=str(exc)) from None
-    return _set_session(response, user)
+    return _set_session(response, user, request)
 
 
 @app.post("/api/auth/login")
-def login(body: AuthIn, response: Response):
+def login(body: AuthIn, request: Request, response: Response):
     user = authenticate(body.username, body.password)
     if user is None:
         raise HTTPException(status_code=401, detail="用户名或密码不正确")
-    return _set_session(response, user)
+    return _set_session(response, user, request)
 
 
 @app.post("/api/auth/logout")
@@ -315,8 +334,9 @@ def bootstrap(request: Request, market: str = "A"):
 @api.post("/api/watch")
 def add_watch(body: WatchIn, request: Request):
     code = _code(body.code)
+    group = re.sub(r"[<>&\"'`]", "", body.group or "").strip()[:20] or "观察池"
     try:
-        world().add_watch(code, body.group[:20])
+        world().add_watch(code, group)
     except KeyError:
         raise HTTPException(status_code=404, detail="样本中没有这只股票") from None
     return _commit(request)
