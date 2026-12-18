@@ -21,11 +21,11 @@ function applyReport(R) {
 function applyLive(snap) {
   window.LIVE_ON = true;
   var src = snap.source || "";
-  var real = src.indexOf("Tushare") >= 0 || src.indexOf("Yahoo") >= 0 || src.indexOf("真实行情") >= 0;
-  window.DATA_TAG = real ? (src.indexOf("Tushare") >= 0 ? "Tushare Pro" : src) : "本地样本";
+  var real = src && src.indexOf("本地") < 0 && src.indexOf("样本") < 0;
+  window.DATA_TAG = real ? src : "行情未就绪";
   window.DATA_NOTE = real
-    ? ((src.indexOf("Tushare") >= 0 ? "Tushare Pro 日线" : src) + " · 非盘中实时")
-    : "本地样本实算 · 非交易所实时";
+    ? (src + " · 前复权日线 · 含最新交易日")
+    : "真实行情暂不可用";
   window.FEED_ERRORS = snap.feed_errors || [];
   window.HAS_TOKEN = !!snap.has_token;
   HEALTH = snap.health;
@@ -86,16 +86,19 @@ function barsFor(code) {
   var q = QUOTES[code];
   var bars = (q && q.bars) ? q.bars.slice() : [];
   if (!bars.length) return bars;
-  if (period === "日线") return bars.slice(-180);
+  if (period === "日线") return bars.slice(-240);
   var out = [];
   var cur = null;
   function key(d) {
     if (period === "月线") return d.slice(0, 7);
-    var dt = new Date(d + "T00:00:00Z");
-    var day = dt.getUTCDay() || 7;
-    var thursday = new Date(dt);
-    thursday.setUTCDate(dt.getUTCDate() + 4 - day);
-    return thursday.toISOString().slice(0, 10);
+    var dt = new Date(d + "T12:00:00");
+    var day = dt.getDay() || 7;
+    var monday = new Date(dt);
+    monday.setDate(dt.getDate() - day + 1);
+    var y = monday.getFullYear();
+    var m = String(monday.getMonth() + 1).padStart(2, "0");
+    var dd = String(monday.getDate()).padStart(2, "0");
+    return y + "-" + m + "-" + dd;
   }
   bars.forEach(function (b) {
     var k = key(b.d);
@@ -126,7 +129,7 @@ function installCharts() {
     var s = list[quoteStock] || list[0];
     var bars = s ? barsFor(s.c) : [];
     if (!bars.length) {
-      host.innerHTML = '<div class="empty" style="padding:28px 16px"><div class="t">暂无日线</div><div class="d">该标的还没有真实行情，不再用示意 K 线顶替。</div></div>';
+      host.innerHTML = '<div class="empty" style="padding:28px 16px"><div class="t">暂无日线</div><div class="d">该标的还没有真实行情。</div></div>';
       return;
     }
     if (window.KLine && window.KLine.available()) {
@@ -165,7 +168,7 @@ function installCharts() {
       window.KLine.renderEquity(host, sim, bench.length === sim.length ? bench : null, dates, { height: 176, mode: "nav" });
       return;
     }
-    prevSim(host, s && s.da, s && s.de);
+    host.innerHTML = '<div class="empty" style="padding:24px 12px"><div class="t">暂无模拟盘净值</div></div>';
   };
 }
 
@@ -246,7 +249,7 @@ function bootAnalyst() {
   srcBar = function (date, src, extra) {
     if (window.LIVE_ON) {
       var h = HEALTH && HEALTH[mkt];
-      return prevSrc(h && h.date ? h.date : date, "本地研究样本", extra);
+      return prevSrc(h && h.date ? h.date : date, window.DATA_TAG || "真实行情", extra);
     }
     return prevSrc(date, src, extra);
   };

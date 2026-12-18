@@ -23,12 +23,15 @@ from backend.engines import (
     walk_forward,
 )
 from backend.markets import MARKETS, cost_params, resolve_trading_day
+from backend import live_feed
 from backend import portfolio as portfolio_lib
 from backend import tushare_client
-from backend.universe import SYMBOLS, build_universe, last_signal_ok
+from backend.store import load_market_cache, save_market_cache
+from backend.universe import SYMBOLS, BarSeries, build_universe, last_signal_ok
 
 PROMPT_VERSION = "v1.3"
 SOURCE = "本地研究样本"
+QUOTE_BARS = 240
 
 
 def _merge_series(dst: dict, src: dict) -> int:
@@ -42,10 +45,24 @@ def _merge_series(dst: dict, src: dict) -> int:
             continue
         new_last = series.dates[-1] if series.dates else ""
         old_last = old.dates[-1] if old.dates else ""
-        if new_last > old_last or (new_last == old_last and len(series.dates) >= len(old.dates)):
+        # 更新的末日优先；同日则优先更长、且带真实复权因子的序列。
+        newer = new_last > old_last
+        richer = new_last == old_last and (
+            len(series.dates) > len(old.dates)
+            or (len(series.dates) == len(old.dates) and any(abs(a - 1.0) > 1e-9 for a in series.adj))
+        )
+        if newer or richer:
             dst[code] = series
             changed += 1
     return changed
+
+
+def _series_blob(series: BarSeries) -> dict:
+    return tushare_client._series_to_cache(series)
+
+
+def _series_from_blob(symbol, payload: dict) -> BarSeries | None:
+    return tushare_client._series_from_cache(symbol, payload)
 
 
 def content_hash(payload: dict) -> str:
@@ -148,59 +165,28 @@ class World:
         self.now = now.astimezone(tz) if now else datetime.now(tz)
         self.health = {m: resolve_trading_day(m, self.now) for m in MARKETS}
         end = self._sample_end()
-        local = build_universe(end)
         self.series = {}
         self.source = SOURCE
         self.feed_errors: list[str] = []
         self.has_token = bool(tushare_client.token())
-        start = "2024-01-02"
-        end_s = end.isoformat()
         feed_mode = (os.environ.get("ANALYST_FEED") or "auto").strip().lower()
         use_real = feed_mode not in ("sample", "local", "0", "off")
-        seed: dict = {}
-        cached: dict = {}
         if use_real:
-            # 1) 入库真实行情种子（不依赖 token，发布环境首屏可用）
             seed, seed_label = tushare_client.load_seed()
             if seed and _merge_series(self.series, seed):
                 self.source = seed_label or "真实行情种子"
-            # 2) 可写缓存（/tmp 或 data/）
-            cached = tushare_client.load_cached(end_s)
-            if cached and _merge_series(self.series, cached):
-                self.source = "Tushare Pro"
-            # 3) 有 token 时同步补拉一段时间，避免 serverless 后台线程被掐掉
-            remote_n = len(self.series)
-            if self.has_token:
-                budget = 22.0 if os.environ.get("CURSOR_APP_ID", "").strip() else 8.0
-                try:
-                    remote, errors = tushare_client.load_universe(
-                        start, end_s, cache_only=False, deadline=time.time() + budget
-                    )
-                    self.feed_errors = errors
-                    if remote and _merge_series(self.series, remote):
-                        self.source = "Tushare Pro"
-                        remote_n = len(self.series)
-                except Exception as exc:  # noqa: BLE001
-                    self.feed_errors = [str(exc)]
-                # 未拉满时后台继续（本地长驻进程有用；serverless 上尽力而为）
-                if remote_n < len(SYMBOLS):
-                    threading.Thread(
-                        target=self._refresh_tushare,
-                        args=(start, end_s),
-                        daemon=True,
-                        name="tushare-refresh",
-                    ).start()
-        # 真实源缺票时才用本地样本补洞；全样本模式则整表用本地。
-        if not self.series:
-            self.series = dict(local)
-            self.source = SOURCE
+            cached = self._load_cached_series()
+            if cached:
+                _merge_series(self.series, cached)
+            self.refresh_live(persist=True)
+            # 真实源缺票直接拿掉，不再用本地生成样本补洞。
+            if not self.series:
+                self.feed_errors.append("没有可用的真实行情")
         else:
-            for code, series in local.items():
-                if code not in self.series:
-                    self.series[code] = series
+            self.series = dict(build_universe(end))
+            self.source = SOURCE
         self.symbols = {s.code: s for s in SYMBOLS}
-        self.qfq = {code: make_frame(series, "qfq") for code, series in self.series.items()}
-        self.hfq = {code: make_frame(series, "hfq") for code, series in self.series.items()}
+        self._rebuild_frames()
         if self.source == SOURCE:
             for series in self.series.values():
                 ok, value = last_signal_ok(series)
@@ -238,25 +224,63 @@ class World:
                 days.append(date.fromisoformat(info["as_of"]))
         return max(days) if days else self.now.date()
 
-    def _refresh_tushare(self, start: str, end: str) -> None:
+    def _rebuild_frames(self) -> None:
+        self.qfq = {code: make_frame(series, "qfq") for code, series in self.series.items()}
+        self.hfq = {code: make_frame(series, "hfq") for code, series in self.series.items()}
+
+    def _load_cached_series(self) -> dict[str, BarSeries]:
+        out: dict[str, BarSeries] = {}
+        by_code = {s.code: s for s in SYMBOLS}
+        blob = load_market_cache() or {}
+        raw = blob.get("symbols") if isinstance(blob, dict) else None
+        if isinstance(raw, dict):
+            for code, payload in raw.items():
+                symbol = by_code.get(code)
+                if symbol is None or not isinstance(payload, dict):
+                    continue
+                series = _series_from_blob(symbol, payload)
+                if series is not None:
+                    out[code] = series
+        file_cached = tushare_client.load_cached()
+        _merge_series(out, file_cached)
+        return out
+
+    def _persist_series(self) -> None:
+        payload = {
+            "source": self.source,
+            "symbols": {code: _series_blob(series) for code, series in self.series.items()},
+        }
         try:
-            remote, errors = tushare_client.load_universe(start, end, cache_only=False)
+            save_market_cache(payload)
+        except Exception:
+            pass
+        try:
+            tushare_client._cache_save({"end": self.now.date().isoformat(), "symbols": payload["symbols"]})
+        except Exception:
+            pass
+
+    def refresh_live(self, persist: bool = True) -> None:
+        try:
+            remote, errors = live_feed.load_live_universe()
         except Exception as exc:  # noqa: BLE001
             self.feed_errors = [str(exc)]
             return
-        if not remote:
-            self.feed_errors = errors
-            return
-        if _merge_series(self.series, remote):
-            self.source = "Tushare Pro"
         self.feed_errors = errors
-        self.qfq = {code: make_frame(series, "qfq") for code, series in self.series.items()}
-        self.hfq = {code: make_frame(series, "hfq") for code, series in self.series.items()}
-        self.alt_reports.clear()
-        self.report_pack.clear()
-        for market in MARKETS:
-            self._ensure_report(market, diagnostics=(market == "A"))
-        self.refresh_screens()
+        if remote and _merge_series(self.series, remote):
+            self.source = "腾讯财经 / 东财基金"
+        if persist and remote:
+            self._persist_series()
+        if hasattr(self, "qfq"):
+            self._rebuild_frames()
+            self.alt_reports.clear()
+            self.report_pack.clear()
+            if getattr(self, "versions", None):
+                for market in MARKETS:
+                    self._ensure_report(market, diagnostics=(market == "A"))
+                self.refresh_screens()
+
+    def _refresh_tushare(self, start: str, end: str) -> None:
+        self.refresh_live(persist=True)
 
     def version(self, name: str) -> dict:
         for item in list(self.versions) + list(self.models):
@@ -475,6 +499,8 @@ class World:
                 note["next"] = "下一交易日收盘后"
 
     def _check_one(self, note: dict, dt: str) -> None:
+        if note["code"] not in self.qfq:
+            return
         frame = self.qfq[note["code"]]
         symbol = self.symbols[note["code"]]
         i = frame.by_date.get(dt)
@@ -708,6 +734,7 @@ class World:
             "symbols": [
                 {"c": s.code, "n": s.name, "m": s.market, "ind": s.industry}
                 for s in SYMBOLS
+                if s.code in self.series
             ],
             "rules": self._rules(self.version("v3")),
             "source": self.source,
@@ -720,11 +747,19 @@ class World:
     def _health_view(self) -> dict:
         out = {}
         for market, info in self.health.items():
+            latest = info.get("as_of") or "—"
+            for code, series in self.series.items():
+                if self.symbols[code].market == market and series.dates:
+                    if latest == "—" or series.dates[-1] > latest:
+                        latest = series.dates[-1]
+            detail = info["detail"]
+            if info.get("state") == "intraday" and latest != "—":
+                detail = f"盘中最新 {latest}，筛选仍沿用上一交易日收盘"
             out[market] = {
-                "date": info.get("as_of") or "—",
+                "date": latest,
                 "state": info["state"],
                 "label": info["label"],
-                "detail": info["detail"],
+                "detail": detail,
                 "dot": info["dot"],
                 "source": self.source,
             }
@@ -785,11 +820,12 @@ class World:
     def _watch_rows(self) -> list[dict]:
         rows = []
         for code, meta in self.watch.items():
+            if code not in self.qfq:
+                continue
             symbol = self.symbols[code]
             frame = self.qfq[code]
-            as_of = self.health[symbol.market].get("screen_date")
-            i = frame.by_date.get(as_of) if as_of else len(frame.close) - 1
-            if i is None or i <= 0:
+            i = len(frame.close) - 1
+            if i <= 0:
                 continue
             prev = frame.close[i - 1]
             chg = (frame.close[i] / prev - 1) * 100 if prev else 0
@@ -818,7 +854,7 @@ class World:
         out = {}
         for code, frame in self.qfq.items():
             symbol = self.symbols[code]
-            start = max(0, len(frame.close) - 96)
+            start = max(0, len(frame.close) - QUOTE_BARS)
             bars = []
             for i in range(start, len(frame.close)):
                 bars.append({
@@ -1232,7 +1268,7 @@ class World:
         if mode not in ("qfq", "raw"):
             mode = "qfq"
         frame = self.qfq[code] if mode == "qfq" else make_frame(self.series[code], "raw")
-        start = max(0, len(frame.close) - 96)
+        start = max(0, len(frame.close) - QUOTE_BARS)
         bars = []
         for i in range(start, len(frame.close)):
             bars.append({

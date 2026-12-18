@@ -37,6 +37,11 @@ CREATE TABLE IF NOT EXISTS user_state (
     user_id INTEGER PRIMARY KEY,
     body TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS market_cache (
+    id INTEGER PRIMARY KEY,
+    body TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 _SCHEMA_PG = """
@@ -60,6 +65,11 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS user_state (
     user_id INTEGER PRIMARY KEY,
     body TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS market_cache (
+    id INTEGER PRIMARY KEY,
+    body TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
 """
 
@@ -208,6 +218,32 @@ def save_user_state(user_id: int, state: dict) -> None:
         conn.execute(
             "INSERT INTO user_state (user_id, body) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET body = excluded.body",
             (user_id, body),
+        )
+
+
+def load_market_cache() -> dict | None:
+    try:
+        with connect() as conn:
+            row = conn.execute("SELECT body FROM market_cache WHERE id = 1").fetchone()
+    except Exception:
+        return None
+    if row is None:
+        return None
+    body = row["body"] if not isinstance(row, tuple) else row[0]
+    try:
+        payload = json.loads(body)
+    except (TypeError, json.JSONDecodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def save_market_cache(payload: dict) -> None:
+    body = json.dumps(payload, ensure_ascii=False)
+    stamp = __import__("time").strftime("%Y-%m-%dT%H:%M:%SZ", __import__("time").gmtime())
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO market_cache (id, body, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at",
+            (body, stamp),
         )
 
 

@@ -45,7 +45,7 @@ def token() -> str | None:
 
 def is_exchange_fund(code: str) -> bool:
     """场内 ETF/LOF（fund_daily）；其余场外开放式走 fund_nav。"""
-    return code.startswith(("15", "51", "56", "58"))
+    return code.startswith(("15", "16", "50", "51", "56", "58"))
 
 
 def ts_code(symbol: Symbol) -> str:

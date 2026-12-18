@@ -76,11 +76,20 @@ def _tick_all_ledgers() -> int:
 
 
 def _scheduler_loop() -> None:
+    ticks = 0
     while not _scheduler_stop.wait(TICK_SECONDS):
+        ticks += 1
         try:
             _tick_all_ledgers()
         except Exception:
-            continue
+            pass
+        if ticks % 5 == 0:
+            try:
+                engine = world()
+                if os.environ.get("ANALYST_FEED", "auto").strip().lower() not in ("sample", "local", "0", "off"):
+                    engine.refresh_live(persist=True)
+            except Exception:
+                continue
 
 
 @asynccontextmanager
@@ -547,8 +556,12 @@ def create_notify(body: NotifyIn, request: Request):
 
 @api.post("/api/screen/refresh")
 def refresh_screen(request: Request):
-    world().refresh_screens()
-    snap = world().snapshot()
+    engine = world()
+    if os.environ.get("ANALYST_FEED", "auto").strip().lower() not in ("sample", "local", "0", "off"):
+        engine.refresh_live(persist=True)
+    else:
+        engine.refresh_screens()
+    snap = engine.snapshot()
     snap["user"] = {"name": request.state.user["username"]}
     return snap
 
@@ -567,8 +580,8 @@ def report(market: str = "A", version: str = "v3"):
 @api.get("/api/quote/{code}")
 def quote(code: str, adjust: str = "qfq"):
     code = _code(code)
-    if code not in world().symbols:
-        raise HTTPException(status_code=404, detail="样本中没有这只股票")
+    if code not in world().series:
+        raise HTTPException(status_code=404, detail="没有这只股票的真实行情")
     if adjust not in ("qfq", "raw"):
         raise HTTPException(status_code=400, detail="复权口径不正确")
     return world().quote_bars(code, adjust)

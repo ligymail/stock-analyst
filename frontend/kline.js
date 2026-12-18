@@ -247,33 +247,6 @@
     }
   }
 
-  function mockBars(n, seed, lastClose) {
-    n = n || 120;
-    var out = [];
-    var price = (lastClose || 100) * 0.72;
-    var s = (seed || 20261215) % 2147483647;
-    function rnd() { s = s * 16807 % 2147483647; return (s - 1) / 2147483646; }
-    var start = Date.UTC(2024, 0, 2);
-    var i = 0;
-    while (out.length < n) {
-      var day = new Date(start + i * 86400000);
-      i += 1;
-      if (day.getUTCDay() === 0 || day.getUTCDay() === 6) continue;
-      var ch = (rnd() - 0.48) * price * 0.03;
-      var o = price;
-      var c = Math.max(1, price + ch);
-      var h = Math.max(o, c) * (1 + rnd() * 0.01);
-      var l = Math.min(o, c) * (1 - rnd() * 0.01);
-      out.push({
-        d: day.toISOString().slice(0, 10),
-        o: o, h: h, l: l, c: c,
-        v: Math.round(800000 + rnd() * 4000000)
-      });
-      price = c;
-    }
-    return out;
-  }
-
   /* ---------- line / area charts (净值、回撤、模拟盘) ---------- */
   var _lineStore = typeof WeakMap !== "undefined" ? new WeakMap() : null;
   var _lineFallback = [];
@@ -448,34 +421,14 @@
     }], { height: options.height || 120 });
   }
 
-  function mockEquity(n) {
-    n = n || 120;
-    var S = [], B = [], D = [], dates = [];
-    var s = 100, b = 100, seed = 77, peak = 100;
-    function rnd() { seed = seed * 16807 % 2147483647; return (seed - 1) / 2147483646; }
-    var start = Date.UTC(2024, 0, 2), i = 0;
-    while (S.length < n) {
-      var day = new Date(start + i * 86400000); i += 1;
-      if (day.getUTCDay() === 0 || day.getUTCDay() === 6) continue;
-      s *= 1 + (rnd() - 0.45) * 0.026 + 0.0011;
-      b *= 1 + (rnd() - 0.5) * 0.018 + 0.0004;
-      if (s > peak) peak = s;
-      S.push(s); B.push(b); D.push((s / peak - 1) * 100);
-      dates.push(day.toISOString().slice(0, 10));
-    }
-    return { equity: S, bench: B, drawdown: D, dates: dates };
-  }
-
   global.KLine = {
     available: available,
     render: render,
     destroy: destroy,
-    mockBars: mockBars,
     renderLines: renderLines,
     renderEquity: renderEquity,
     renderDrawdown: renderDrawdown,
     destroyLines: destroyLines,
-    toLinePoints: toLinePoints,
-    mockEquity: mockEquity
+    toLinePoints: toLinePoints
   };
 })(window);

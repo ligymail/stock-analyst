@@ -714,7 +714,7 @@ var LOGS=[
 function asOf(){
   var h=window.HEALTH&&HEALTH[mkt];
   var d=(h&&h.date)||'2026-12-11';
-  var src=window.LIVE_ON?(window.DATA_TAG||'本地研究样本'):'示意骨架';
+  var src=window.LIVE_ON?(window.DATA_TAG||'真实行情'):'待加载';
   return {d:d,src:src,text:'数据日期 '+d+' · '+src};
 }
 function srcBar(date,src,extra){return '<div class="src">'+ico('doc',13)+'<span>数据日期 <b style="color:var(--ink)">'+date+'</b></span><span class="sep">·</span><span>来源 '+src+'</span>'+(extra?'<span class="sep">·</span><span>'+extra+'</span>':'')+'<span class="sep">·</span><span>口径 前复权</span></div>'}
@@ -729,8 +729,7 @@ function rnd(seed){var s=seed%2147483647;if(s<=0)s+=2147483646;return function()
 function buildChart(host, basePrice){
   if(!host) return;
   if(window.KLine&&window.KLine.available()){
-    var bars=window.KLine.mockBars(140, 20261215, basePrice||100);
-    window.KLine.render(host, bars, {period: period||'日线'});
+    host.innerHTML='<div class="empty" style="padding:28px 16px"><div class="t">暂无行情</div><div class="d">登录后加载真实行情。</div></div>';
     return;
   }
   host.innerHTML='<div class="empty" style="padding:28px 16px"><div class="t">图表组件未加载</div><div class="d">缺少 Lightweight Charts。</div></div>';
@@ -771,7 +770,7 @@ function viewHome(){
     '</div>';
   var body='';
   if(homeState==='ok'){
-    body='<div class="card"><div class="chead"><span class="t">筛选结果</span><span class="chip a">'+(window.LIVE_ON?(window.DATA_NOTE||'本地样本实算 · 非交易所实时'):'示意数据 · 非真实行情')+'</span>'+(window.FEED_ERRORS&&FEED_ERRORS.length?'<span class="chip t">拉取提醒 '+FEED_ERRORS.length+'</span>':'')+
+    body='<div class="card"><div class="chead"><span class="t">筛选结果</span><span class="chip a">'+(window.LIVE_ON?(window.DATA_NOTE||'真实行情'):'待加载真实行情')+'</span>'+(window.FEED_ERRORS&&FEED_ERRORS.length?'<span class="chip t">拉取提醒 '+FEED_ERRORS.length+'</span>':'')+
       '<div class="r"><span class="mini">本市场命中 '+hitN+' 只 · 排序入选 '+pickN+' 只</span></div></div>'+
       '<div class="tbwrap"><table class="tb"><thead><tr><th style="width:56px">市场</th><th style="width:74px">代码</th><th style="width:120px">名称</th><th class="r" style="width:88px">收盘</th>'+
       '<th class="r" style="width:92px">涨跌幅</th><th style="width:290px">命中指标（实测值 vs 阈值）</th><th>AI 挑选说明</th><th style="width:110px">操作</th></tr></thead><tbody>'+
@@ -850,7 +849,7 @@ function viewQuote(){
     '<div class="pill" id="perSel"><button data-p="日线" class="'+(period==='日线'?'on':'')+'">日线</button><button data-p="周线" class="'+(period==='周线'?'on':'')+'">周线</button><button data-p="月线" class="'+(period==='月线'?'on':'')+'">月线</button></div>'+
     '<div class="pill" id="adjSel"><button data-adj="qfq" class="'+((window.ADJ||'qfq')==='qfq'?'on':'')+'">前复权</button><button data-adj="raw" class="'+(window.ADJ==='raw'?'on':'')+'">不复权</button></div>'+
     '<div class="pill" id="indSel"><button class="on">MA</button><button class="on">成交量</button><button class="on">MACD</button><button>RSI</button></div>'+
-    '<span class="chip a">'+(window.LIVE_ON?((window.DATA_TAG&&window.DATA_TAG!=='本地样本')?(window.DATA_TAG+' · '):'本地样本实算 · ')+(window.ADJ==='raw'?'不复权':'前复权'):'示意骨架 · 非真实行情')+'</span>'+
+    '<span class="chip a">'+(window.LIVE_ON?((window.DATA_TAG||'真实行情')+' · ')+(window.ADJ==='raw'?'不复权':'前复权'):'待加载真实行情')+'</span>'+
     '<span style="margin-left:auto"></span>'+
     '<button class="btn sm" data-watch="'+s.c+'">'+ico('star',12)+'加入自选</button>'+
     '<button class="btn sm">'+ico('plus',12)+'对比</button></div>'+
@@ -861,7 +860,7 @@ function viewQuote(){
     '<span>计价 <b>'+MK.fx+'</b></span><span class="sep">·</span>'+
     '<span>日历 <b>'+MK.cal+'</b></span><span class="sep">·</span><span>'+MK.tznote+'</span></div></div>';
   var center=qh+'<div class="card"><div class="chead"><span class="t">K 线与指标</span><span class="s">TradingView Lightweight Charts · MA5 / MA10 / MA20 · 成交量 · 周期 '+period+'</span>'+
-    '<div class="r"><span class="mini">数据日期 '+((window.HEALTH&&HEALTH[sm]&&HEALTH[sm].date)||'2026-12-11')+' · '+(window.LIVE_ON?(window.DATA_TAG||'本地研究样本'):'示意骨架')+' · '+(window.ADJ==='raw'?'不复权':'前复权')+' · '+MK.label+'</span></div></div>'+
+    '<div class="r"><span class="mini">数据日期 '+((window.HEALTH&&HEALTH[sm]&&HEALTH[sm].date)||'—')+' · '+(window.LIVE_ON?(window.DATA_TAG||'真实行情'):'待加载')+' · '+(window.ADJ==='raw'?'不复权':'前复权')+' · '+MK.label+'</span></div></div>'+
     '<div class="chartbox" id="kchart"></div>'+srcBar('2026-12-11','Tushare Pro',MK.upd)+'</div>';
   var qn=window.QUOTES&&QUOTES[s.c];
   var news=(qn&&qn.news)||(sm==='A'?NEWS.slice(0,3):[]);
@@ -883,7 +882,7 @@ function viewQuote(){
     '<div class="r"><span class="chip ghost">所用 skill：'+((window.ANALYSIS&&ANALYSIS[s.c])?ANALYSIS[s.c].skill:'技术面复盘 v1.4')+'</span></div></div>'+
     '<div class="concl" id="conclBox">'+(window.ANALYSIS&&ANALYSIS[s.c]?ANALYSIS[s.c].text:'等待数据与 skill 生成分析结论。生成后将标注所用 skill、数据日期与来源。')+'</div>'+
     '<div style="margin-top:9px;display:flex;flex-wrap:wrap;gap:8px;align-items:center"><button class="btn pri" style="flex:none" data-analyze="'+s.c+'">'+ico('play',12)+'生成分析</button>'+
-    '<span class="mini" style="flex:1;min-width:130px">数据日期 '+((window.HEALTH&&HEALTH[sm]&&HEALTH[sm].date)||'2026-12-11')+' · '+(window.LIVE_ON?(window.DATA_TAG||'本地研究样本'):'示意骨架')+'</span></div></div></div>'+
+    '<span class="mini" style="flex:1;min-width:130px">数据日期 '+((window.HEALTH&&HEALTH[sm]&&HEALTH[sm].date)||'—')+' · '+(window.LIVE_ON?(window.DATA_TAG||'真实行情'):'待加载')+'</span></div></div></div>'+
     '<div class="discl">分析仅供研究辅助，不构成投资建议。</div>';
   return '<div class="phead"><div><div class="h">行情分析</div></div><div class="s">A / 港 / 美 / 基金统一列表 · 行情、技术指标、舆情与 AI 分析</div>'+
     '<div class="acts"><span class="chip ghost">'+ico('doc',12)+''+asOf().text+'</span></div></div>'+
@@ -1019,16 +1018,14 @@ function viewWatch(){
 /* ================= equity + drawdown charts ================= */
 function eqChart(host){
   if(window.KLine&&window.KLine.available&&window.KLine.available()){
-    var mock=window.KLine.mockEquity(160);
-    window.KLine.renderEquity(host, mock.equity, mock.bench, mock.dates, {height:196, mode:'pct'});
+    host.innerHTML='<div class="empty" style="padding:24px 12px"><div class="t">暂无净值</div></div>';
     return;
   }
   host.innerHTML='<div class="empty" style="padding:24px 12px"><div class="t">图表组件未加载</div></div>';
 }
 function ddChart(host){
   if(window.KLine&&window.KLine.available&&window.KLine.available()){
-    var mock=window.KLine.mockEquity(160);
-    window.KLine.renderDrawdown(host, mock.drawdown, mock.dates, {height:120});
+    host.innerHTML='<div class="empty" style="padding:18px 12px"><div class="t">暂无回撤</div></div>';
     return;
   }
   host.innerHTML='<div class="empty" style="padding:18px 12px"><div class="t">图表组件未加载</div></div>';
@@ -1484,6 +1481,8 @@ var SIM_ALERT=[
  {t:'12-09 17:31',lv:'err',m:'浮动亏损触及单票止损 −8%，已按风控卖出'}
 ];
 function simChart(host,dA,dE){
+  host.innerHTML='<div class="empty" style="padding:24px 12px"><div class="t">暂无模拟盘净值</div></div>';
+  return;
   var w=host.clientWidth||600,h=176,L=44,Rp=54,T=10,PH=126;
   var n=90,r=rnd(45),s=1,exp=1,S=[],E=[];
   for(var i=0;i<n;i++){s*=1+(r()-0.45)*0.012+(dA||0);exp*=1+(r()-0.47)*0.012+(dE||0);S.push(s);E.push(exp);}
@@ -1762,7 +1761,7 @@ function screenDetail(){
     '<button class="btn" style="width:100%;justify-content:center;margin-top:6px">'+ico('filter',12)+'另存为新筛选器</button></div>'+
     '</div></div>';
   var right='<div class="card" style="margin-bottom:12px"><div class="chead"><span class="t">运行结果</span>'+
-    '<span class="chip p">显示 '+rows.length+' / '+(SCREEN_ROWS||[]).length+' 只</span><span class="chip a">'+(window.LIVE_ON?(window.DATA_TAG||'本地样本'):'示意数据')+'</span>'+
+    '<span class="chip p">显示 '+rows.length+' / '+(SCREEN_ROWS||[]).length+' 只</span><span class="chip a">'+(window.LIVE_ON?(window.DATA_TAG||'真实行情'):'待加载')+'</span>'+
     '<div class="r"><span class="chip t">市场 · '+(screenMarketFilter==='ALL'?'全部':(MKT[screenMarketFilter]?MKT[screenMarketFilter].label:screenMarketFilter))+'</span><button class="btn sm">'+ico('down',12)+'排序：涨跌幅</button></div></div>'+
     '<table class="tb tight"><thead><tr><th style="width:30px"></th><th style="width:56px">市场</th><th style="width:66px">代码</th><th style="width:96px">名称</th>'+
     '<th class="r" style="width:76px">收盘</th><th class="r" style="width:76px">涨跌幅</th><th style="width:240px">命中条件（实测值 vs 阈值）</th>'+
