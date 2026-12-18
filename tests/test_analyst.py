@@ -12,6 +12,8 @@ from zoneinfo import ZoneInfo
 _DB = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
 _DB.close()
 os.environ["ANALYST_DB"] = _DB.name
+os.environ["ANALYST_FEED"] = "sample"  # 单测固定本地样本，不读真实行情种子
+os.environ.pop("TUSHARE_TOKEN", None)
 
 from backend.engines import Broker, Frame, _fill_pending, _sellable, rank_candidates
 from backend.indicators import cross_up, rsi, sma, volume_ratio

@@ -714,7 +714,7 @@ var LOGS=[
 function asOf(){
   var h=window.HEALTH&&HEALTH[mkt];
   var d=(h&&h.date)||'2026-12-11';
-  var src=window.LIVE_ON?'本地研究样本':'Tushare';
+  var src=window.LIVE_ON?(window.DATA_TAG||'本地研究样本'):'示意骨架';
   return {d:d,src:src,text:'数据日期 '+d+' · '+src};
 }
 function srcBar(date,src,extra){return '<div class="src">'+ico('doc',13)+'<span>数据日期 <b style="color:var(--ink)">'+date+'</b></span><span class="sep">·</span><span>来源 '+src+'</span>'+(extra?'<span class="sep">·</span><span>'+extra+'</span>':'')+'<span class="sep">·</span><span>口径 前复权</span></div>'}
@@ -771,7 +771,7 @@ function viewHome(){
     '</div>';
   var body='';
   if(homeState==='ok'){
-    body='<div class="card"><div class="chead"><span class="t">筛选结果</span><span class="chip a">'+(window.LIVE_ON?(window.DATA_NOTE||'本地样本实算 · 非交易所实时'):'示意数据 · 非真实行情')+'</span>'+
+    body='<div class="card"><div class="chead"><span class="t">筛选结果</span><span class="chip a">'+(window.LIVE_ON?(window.DATA_NOTE||'本地样本实算 · 非交易所实时'):'示意数据 · 非真实行情')+'</span>'+(window.FEED_ERRORS&&FEED_ERRORS.length?'<span class="chip t">拉取提醒 '+FEED_ERRORS.length+'</span>':'')+
       '<div class="r"><span class="mini">本市场命中 '+hitN+' 只 · 排序入选 '+pickN+' 只</span></div></div>'+
       '<div class="tbwrap"><table class="tb"><thead><tr><th style="width:56px">市场</th><th style="width:74px">代码</th><th style="width:120px">名称</th><th class="r" style="width:88px">收盘</th>'+
       '<th class="r" style="width:92px">涨跌幅</th><th style="width:290px">命中指标（实测值 vs 阈值）</th><th>AI 挑选说明</th><th style="width:110px">操作</th></tr></thead><tbody>'+
@@ -850,7 +850,7 @@ function viewQuote(){
     '<div class="pill" id="perSel"><button data-p="日线" class="'+(period==='日线'?'on':'')+'">日线</button><button data-p="周线" class="'+(period==='周线'?'on':'')+'">周线</button><button data-p="月线" class="'+(period==='月线'?'on':'')+'">月线</button></div>'+
     '<div class="pill" id="adjSel"><button data-adj="qfq" class="'+((window.ADJ||'qfq')==='qfq'?'on':'')+'">前复权</button><button data-adj="raw" class="'+(window.ADJ==='raw'?'on':'')+'">不复权</button></div>'+
     '<div class="pill" id="indSel"><button class="on">MA</button><button class="on">成交量</button><button class="on">MACD</button><button>RSI</button></div>'+
-    '<span class="chip a">'+(window.LIVE_ON?(window.DATA_TAG==='Tushare Pro'?'Tushare Pro · ':'本地样本实算 · ')+(window.ADJ==='raw'?'不复权':'前复权'):'示意骨架 · 非真实行情')+'</span>'+
+    '<span class="chip a">'+(window.LIVE_ON?((window.DATA_TAG&&window.DATA_TAG!=='本地样本')?(window.DATA_TAG+' · '):'本地样本实算 · ')+(window.ADJ==='raw'?'不复权':'前复权'):'示意骨架 · 非真实行情')+'</span>'+
     '<span style="margin-left:auto"></span>'+
     '<button class="btn sm" data-watch="'+s.c+'">'+ico('star',12)+'加入自选</button>'+
     '<button class="btn sm">'+ico('plus',12)+'对比</button></div>'+
@@ -861,7 +861,7 @@ function viewQuote(){
     '<span>计价 <b>'+MK.fx+'</b></span><span class="sep">·</span>'+
     '<span>日历 <b>'+MK.cal+'</b></span><span class="sep">·</span><span>'+MK.tznote+'</span></div></div>';
   var center=qh+'<div class="card"><div class="chead"><span class="t">K 线与指标</span><span class="s">TradingView Lightweight Charts · MA5 / MA10 / MA20 · 成交量 · 周期 '+period+'</span>'+
-    '<div class="r"><span class="mini">数据日期 '+((window.HEALTH&&HEALTH[sm]&&HEALTH[sm].date)||'2026-12-11')+' · '+(window.LIVE_ON?'本地研究样本':'Tushare')+' · '+(window.ADJ==='raw'?'不复权':'前复权')+' · '+MK.label+'</span></div></div>'+
+    '<div class="r"><span class="mini">数据日期 '+((window.HEALTH&&HEALTH[sm]&&HEALTH[sm].date)||'2026-12-11')+' · '+(window.LIVE_ON?(window.DATA_TAG||'本地研究样本'):'示意骨架')+' · '+(window.ADJ==='raw'?'不复权':'前复权')+' · '+MK.label+'</span></div></div>'+
     '<div class="chartbox" id="kchart"></div>'+srcBar('2026-12-11','Tushare Pro',MK.upd)+'</div>';
   var qn=window.QUOTES&&QUOTES[s.c];
   var news=(qn&&qn.news)||(sm==='A'?NEWS.slice(0,3):[]);
@@ -883,7 +883,7 @@ function viewQuote(){
     '<div class="r"><span class="chip ghost">所用 skill：'+((window.ANALYSIS&&ANALYSIS[s.c])?ANALYSIS[s.c].skill:'技术面复盘 v1.4')+'</span></div></div>'+
     '<div class="concl" id="conclBox">'+(window.ANALYSIS&&ANALYSIS[s.c]?ANALYSIS[s.c].text:'等待数据与 skill 生成分析结论。生成后将标注所用 skill、数据日期与来源。')+'</div>'+
     '<div style="margin-top:9px;display:flex;flex-wrap:wrap;gap:8px;align-items:center"><button class="btn pri" style="flex:none" data-analyze="'+s.c+'">'+ico('play',12)+'生成分析</button>'+
-    '<span class="mini" style="flex:1;min-width:130px">数据日期 '+((window.HEALTH&&HEALTH[sm]&&HEALTH[sm].date)||'2026-12-11')+' · '+(window.LIVE_ON?'本地研究样本':'Tushare')+'</span></div></div></div>'+
+    '<span class="mini" style="flex:1;min-width:130px">数据日期 '+((window.HEALTH&&HEALTH[sm]&&HEALTH[sm].date)||'2026-12-11')+' · '+(window.LIVE_ON?(window.DATA_TAG||'本地研究样本'):'示意骨架')+'</span></div></div></div>'+
     '<div class="discl">分析仅供研究辅助，不构成投资建议。</div>';
   return '<div class="phead"><div><div class="h">行情分析</div></div><div class="s">A / 港 / 美 / 基金统一列表 · 行情、技术指标、舆情与 AI 分析</div>'+
     '<div class="acts"><span class="chip ghost">'+ico('doc',12)+''+asOf().text+'</span></div></div>'+

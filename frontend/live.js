@@ -20,8 +20,14 @@ function applyReport(R) {
 
 function applyLive(snap) {
   window.LIVE_ON = true;
-  window.DATA_TAG = (snap.source && snap.source.indexOf("Tushare") >= 0) ? "Tushare Pro" : "本地样本";
-  window.DATA_NOTE = (snap.source && snap.source.indexOf("Tushare") >= 0) ? "Tushare Pro 日线 · 非盘中实时" : "本地样本实算 · 非交易所实时";
+  var src = snap.source || "";
+  var real = src.indexOf("Tushare") >= 0 || src.indexOf("Yahoo") >= 0 || src.indexOf("真实行情") >= 0;
+  window.DATA_TAG = real ? (src.indexOf("Tushare") >= 0 ? "Tushare Pro" : src) : "本地样本";
+  window.DATA_NOTE = real
+    ? ((src.indexOf("Tushare") >= 0 ? "Tushare Pro 日线" : src) + " · 非盘中实时")
+    : "本地样本实算 · 非交易所实时";
+  window.FEED_ERRORS = snap.feed_errors || [];
+  window.HAS_TOKEN = !!snap.has_token;
   HEALTH = snap.health;
   HOME = snap.home;
   HOME_ROWS = snap.home.rows;
@@ -120,11 +126,7 @@ function installCharts() {
     var s = list[quoteStock] || list[0];
     var bars = s ? barsFor(s.c) : [];
     if (!bars.length) {
-      if (window.KLine && window.KLine.available()) {
-        window.KLine.render(host, window.KLine.mockBars(120, 11, 100), { period: period });
-      } else {
-        prevBuild(host);
-      }
+      host.innerHTML = '<div class="empty" style="padding:28px 16px"><div class="t">暂无日线</div><div class="d">该标的还没有真实行情，不再用示意 K 线顶替。</div></div>';
       return;
     }
     if (window.KLine && window.KLine.available()) {

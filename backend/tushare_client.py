@@ -1,4 +1,4 @@
-"""Tushare Pro HTTP 客户端。有 TUSHARE_TOKEN 时优先拉日线，失败再退回本地样本。"""
+"""真实行情客户端。优先 Tushare Pro；启动时可读入库种子，失败再退回本地样本。"""
 
 from __future__ import annotations
 
@@ -14,7 +14,28 @@ from backend.universe import SYMBOLS, BarSeries, Symbol
 
 API = "http://api.tushare.pro"
 TIMEOUT = 20.0
-CACHE = Path(os.environ.get("ANALYST_CACHE") or Path(__file__).resolve().parent.parent / "data" / "tushare_cache.json")
+ROOT = Path(__file__).resolve().parent.parent
+SEED = ROOT / "backend" / "seed" / "tushare_bars.json"
+
+
+def _writable_cache_path() -> Path:
+    raw = os.environ.get("ANALYST_CACHE", "").strip()
+    if raw:
+        return Path(raw)
+    preferred = ROOT / "data" / "tushare_cache.json"
+    try:
+        preferred.parent.mkdir(parents=True, exist_ok=True)
+        probe = preferred.parent / ".write_probe"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return preferred
+    except OSError:
+        fallback = Path(os.environ.get("TMPDIR") or "/tmp") / "stock-analyst" / "tushare_cache.json"
+        fallback.parent.mkdir(parents=True, exist_ok=True)
+        return fallback
+
+
+CACHE = _writable_cache_path()
 
 
 def token() -> str | None:
@@ -91,8 +112,12 @@ def _cache_load() -> dict:
 
 
 def _cache_save(blob: dict) -> None:
-    CACHE.parent.mkdir(parents=True, exist_ok=True)
-    CACHE.write_text(json.dumps(blob, ensure_ascii=False), encoding="utf-8")
+    try:
+        CACHE.parent.mkdir(parents=True, exist_ok=True)
+        CACHE.write_text(json.dumps(blob, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        # 发布环境磁盘可能只读；写失败不能丢掉已经拉到的行情。
+        return
 
 
 def _series_from_cache(symbol: Symbol, payload: dict) -> BarSeries | None:
@@ -123,6 +148,60 @@ def _series_to_cache(series: BarSeries) -> dict:
         "volume": series.volume,
         "amount": series.amount,
     }
+
+
+def _symbol_bucket(cache: dict) -> dict:
+    """兼容旧按日分桶缓存与新版 flat symbols。"""
+    if isinstance(cache.get("symbols"), dict):
+        return dict(cache["symbols"])
+    # 旧格式：{ "YYYY-MM-DD": { code: payload } } —— 取最近一天
+    days = [k for k, v in cache.items() if isinstance(v, dict) and k[:1].isdigit()]
+    if not days:
+        return {}
+    day = max(days)
+    bucket = cache.get(day)
+    return dict(bucket) if isinstance(bucket, dict) else {}
+
+
+def load_seed() -> tuple[dict[str, BarSeries], str | None]:
+    """读取入库的真实行情种子，不依赖 token。"""
+    if not SEED.exists():
+        return {}, None
+    try:
+        blob = json.loads(SEED.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}, None
+    raw = blob.get("symbols") if isinstance(blob, dict) else None
+    if not isinstance(raw, dict):
+        return {}, None
+    by_code = {s.code: s for s in SYMBOLS}
+    out: dict[str, BarSeries] = {}
+    for code, payload in raw.items():
+        symbol = by_code.get(code)
+        if symbol is None or not isinstance(payload, dict):
+            continue
+        series = _series_from_cache(symbol, payload)
+        if series is not None:
+            out[code] = series
+    label = str(blob.get("source") or "真实行情种子")
+    return out, (label if out else None)
+
+
+def load_cached(end: str | None = None) -> dict[str, BarSeries]:
+    """从可写缓存读取任意日期的已拉行情（不要求 end 精确匹配）。"""
+    del end  # 兼容旧调用；缓存跨日复用
+    cache = _cache_load()
+    bucket = _symbol_bucket(cache)
+    by_code = {s.code: s for s in SYMBOLS}
+    out: dict[str, BarSeries] = {}
+    for code, payload in bucket.items():
+        symbol = by_code.get(code)
+        if symbol is None or not isinstance(payload, dict):
+            continue
+        series = _series_from_cache(symbol, payload)
+        if series is not None:
+            out[code] = series
+    return out
 
 
 def load_symbol(symbol: Symbol, start: str, end: str) -> BarSeries | None:
@@ -249,22 +328,31 @@ def load_symbol(symbol: Symbol, start: str, end: str) -> BarSeries | None:
     )
 
 
-def load_universe(start: str, end: str, *, cache_only: bool = False) -> tuple[dict[str, BarSeries], list[str]]:
-    """优先用 Tushare 填满样本池。同日缓存命中则不再打接口。"""
+def load_universe(
+    start: str,
+    end: str,
+    *,
+    cache_only: bool = False,
+    deadline: float | None = None,
+) -> tuple[dict[str, BarSeries], list[str]]:
+    """优先用缓存/Tushare 填满样本池。写缓存失败不影响已拉到的数据。"""
     if not token():
         return {}, ["没有 TUSHARE_TOKEN"]
     cache = _cache_load()
-    day_key = end
-    bucket = cache.get(day_key) if isinstance(cache.get(day_key), dict) else {}
+    bucket = _symbol_bucket(cache)
     out: dict[str, BarSeries] = {}
     errors: list[str] = []
     dirty = False
     for symbol in SYMBOLS:
+        if deadline is not None and time.time() >= deadline:
+            errors.append("拉取超时，已保留已完成标的")
+            break
         cached = bucket.get(symbol.code)
-        if isinstance(cached, dict):
-            series = _series_from_cache(symbol, cached)
-            if series is not None:
-                out[symbol.code] = series
+        cached_series = _series_from_cache(symbol, cached) if isinstance(cached, dict) else None
+        if cached_series is not None:
+            last = cached_series.dates[-1] if cached_series.dates else ""
+            if cache_only or last >= end:
+                out[symbol.code] = cached_series
                 continue
         if cache_only:
             continue
@@ -276,11 +364,13 @@ def load_universe(start: str, end: str, *, cache_only: bool = False) -> tuple[di
             out[symbol.code] = series
             bucket[symbol.code] = _series_to_cache(series)
             dirty = True
+            if dirty:
+                _cache_save({"end": end, "symbols": bucket})
+                dirty = False
             time.sleep(0.35 if symbol.market in ("A", "F") else 1.0)
         except Exception as exc:  # noqa: BLE001 — 单票失败不拖垮整池
             errors.append(f"{symbol.code}: {exc}")
             time.sleep(0.5)
     if dirty:
-        cache[day_key] = bucket
-        _cache_save(cache)
+        _cache_save({"end": end, "symbols": bucket})
     return out, errors

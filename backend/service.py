@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import threading
 import time
 from datetime import date, datetime
@@ -28,6 +29,23 @@ from backend.universe import SYMBOLS, build_universe, last_signal_ok
 
 PROMPT_VERSION = "v1.3"
 SOURCE = "本地研究样本"
+
+
+def _merge_series(dst: dict, src: dict) -> int:
+    """按标的末日日期合并；只在更新或更长时覆盖，避免旧缓存盖住新种子。"""
+    changed = 0
+    for code, series in src.items():
+        old = dst.get(code)
+        if old is None:
+            dst[code] = series
+            changed += 1
+            continue
+        new_last = series.dates[-1] if series.dates else ""
+        old_last = old.dates[-1] if old.dates else ""
+        if new_last > old_last or (new_last == old_last and len(series.dates) >= len(old.dates)):
+            dst[code] = series
+            changed += 1
+    return changed
 
 
 def content_hash(payload: dict) -> str:
@@ -131,28 +149,59 @@ class World:
         self.health = {m: resolve_trading_day(m, self.now) for m in MARKETS}
         end = self._sample_end()
         local = build_universe(end)
-        self.series = dict(local)
+        self.series = {}
         self.source = SOURCE
         self.feed_errors: list[str] = []
-        if tushare_client.token():
-            # 启动时只用已缓存的 Tushare 日线，避免接口频控拖死进程；缺票保留本地样本。
-            start = "2024-01-02"
-            remote, errors = tushare_client.load_universe(start, end.isoformat(), cache_only=True)
-            self.feed_errors = errors
-            if remote:
-                self.series.update(remote)
+        self.has_token = bool(tushare_client.token())
+        start = "2024-01-02"
+        end_s = end.isoformat()
+        feed_mode = (os.environ.get("ANALYST_FEED") or "auto").strip().lower()
+        use_real = feed_mode not in ("sample", "local", "0", "off")
+        seed: dict = {}
+        cached: dict = {}
+        if use_real:
+            # 1) 入库真实行情种子（不依赖 token，发布环境首屏可用）
+            seed, seed_label = tushare_client.load_seed()
+            if seed and _merge_series(self.series, seed):
+                self.source = seed_label or "真实行情种子"
+            # 2) 可写缓存（/tmp 或 data/）
+            cached = tushare_client.load_cached(end_s)
+            if cached and _merge_series(self.series, cached):
                 self.source = "Tushare Pro"
-            # 后台慢慢补齐未缓存标的，补完后刷新帧与筛选，不挡首屏。
-            threading.Thread(
-                target=self._refresh_tushare,
-                args=(start, end.isoformat()),
-                daemon=True,
-                name="tushare-refresh",
-            ).start()
+            # 3) 有 token 时同步补拉一段时间，避免 serverless 后台线程被掐掉
+            remote_n = len(self.series)
+            if self.has_token:
+                budget = 22.0 if os.environ.get("CURSOR_APP_ID", "").strip() else 8.0
+                try:
+                    remote, errors = tushare_client.load_universe(
+                        start, end_s, cache_only=False, deadline=time.time() + budget
+                    )
+                    self.feed_errors = errors
+                    if remote and _merge_series(self.series, remote):
+                        self.source = "Tushare Pro"
+                        remote_n = len(self.series)
+                except Exception as exc:  # noqa: BLE001
+                    self.feed_errors = [str(exc)]
+                # 未拉满时后台继续（本地长驻进程有用；serverless 上尽力而为）
+                if remote_n < len(SYMBOLS):
+                    threading.Thread(
+                        target=self._refresh_tushare,
+                        args=(start, end_s),
+                        daemon=True,
+                        name="tushare-refresh",
+                    ).start()
+        # 真实源缺票时才用本地样本补洞；全样本模式则整表用本地。
+        if not self.series:
+            self.series = dict(local)
+            self.source = SOURCE
+        else:
+            for code, series in local.items():
+                if code not in self.series:
+                    self.series[code] = series
         self.symbols = {s.code: s for s in SYMBOLS}
         self.qfq = {code: make_frame(series, "qfq") for code, series in self.series.items()}
         self.hfq = {code: make_frame(series, "hfq") for code, series in self.series.items()}
-        if self.source != "Tushare Pro":
+        if self.source == SOURCE:
             for series in self.series.values():
                 ok, value = last_signal_ok(series)
                 if series.symbol.pattern == "oversold" and not ok:
@@ -198,8 +247,8 @@ class World:
         if not remote:
             self.feed_errors = errors
             return
-        self.series.update(remote)
-        self.source = "Tushare Pro"
+        if _merge_series(self.series, remote):
+            self.source = "Tushare Pro"
         self.feed_errors = errors
         self.qfq = {code: make_frame(series, "qfq") for code, series in self.series.items()}
         self.hfq = {code: make_frame(series, "hfq") for code, series in self.series.items()}
@@ -664,6 +713,7 @@ class World:
             "source": self.source,
             "prompt": PROMPT_VERSION,
             "feed_errors": self.feed_errors[:12],
+            "has_token": self.has_token,
             "portfolio": self.portfolio_view(),
         }
 
