@@ -120,10 +120,21 @@ def _cache_save(blob: dict) -> None:
         return
 
 
+def _cached_qfq(payload: dict, key: str, n: int) -> list[float] | None:
+    values = payload.get(key)
+    if not isinstance(values, list) or len(values) != n:
+        return None
+    try:
+        return [float(v) for v in values]
+    except (TypeError, ValueError):
+        return None
+
+
 def _series_from_cache(symbol: Symbol, payload: dict) -> BarSeries | None:
     dates = payload.get("dates") or []
     if len(dates) < 30:
         return None
+    n = len(dates)
     return BarSeries(
         symbol=symbol,
         dates=list(dates),
@@ -134,6 +145,10 @@ def _series_from_cache(symbol: Symbol, payload: dict) -> BarSeries | None:
         adj=list(payload["adj"]),
         volume=list(payload["volume"]),
         amount=list(payload["amount"]),
+        qfq_open=_cached_qfq(payload, "qfq_open", n),
+        qfq_high=_cached_qfq(payload, "qfq_high", n),
+        qfq_low=_cached_qfq(payload, "qfq_low", n),
+        qfq_close=_cached_qfq(payload, "qfq_close", n),
     )
 
 
@@ -147,6 +162,10 @@ def _series_to_cache(series: BarSeries) -> dict:
         "adj": series.adj,
         "volume": series.volume,
         "amount": series.amount,
+        "qfq_open": series.qfq_open,
+        "qfq_high": series.qfq_high,
+        "qfq_low": series.qfq_low,
+        "qfq_close": series.qfq_close,
     }
 
 

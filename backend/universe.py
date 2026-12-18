@@ -88,12 +88,19 @@ class BarSeries:
     adj: list[float]
     volume: list[float]
     amount: list[float]
+    # 行情源给出的前复权 OHLC。A 股现金分红是减价差，不能用收盘价比值去乘开高低。
+    qfq_open: list[float] | None = None
+    qfq_high: list[float] | None = None
+    qfq_low: list[float] | None = None
+    qfq_close: list[float] | None = None
 
     def adjusted(self, mode: str) -> tuple[list[float], list[float], list[float], list[float]]:
         if mode not in ("qfq", "hfq", "raw"):
             raise ValueError(mode)
         if mode == "raw":
             return list(self.raw_open), list(self.raw_high), list(self.raw_low), list(self.raw_close)
+        if mode == "qfq" and self._has_qfq():
+            return list(self.qfq_open), list(self.qfq_high), list(self.qfq_low), list(self.qfq_close)
         last_adj = self.adj[-1] if self.adj else 1.0
         opens, highs, lows, closes = [], [], [], []
         for o, h, l, c, a in zip(self.raw_open, self.raw_high, self.raw_low, self.raw_close, self.adj):
@@ -103,6 +110,11 @@ class BarSeries:
             lows.append(l * scale)
             closes.append(c * scale)
         return opens, highs, lows, closes
+
+    def _has_qfq(self) -> bool:
+        n = len(self.dates)
+        parts = (self.qfq_open, self.qfq_high, self.qfq_low, self.qfq_close)
+        return n > 0 and all(isinstance(part, list) and len(part) == n for part in parts)
 
 
 def qfq_closes(raw: list[float], adj: list[float]) -> list[float]:

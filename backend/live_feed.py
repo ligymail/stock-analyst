@@ -92,6 +92,7 @@ def load_tencent(symbol: Symbol, client: httpx.Client) -> BarSeries | None:
     if len(dates) < 30:
         return None
     opens, highs, lows, closes, vols, amounts, adjs = [], [], [], [], [], [], []
+    q_opens, q_highs, q_lows, q_closes = [], [], [], []
     kept: list[str] = []
     for day in dates:
         raw = raw_map.get(day) or qfq_map.get(day)
@@ -99,7 +100,7 @@ def load_tencent(symbol: Symbol, client: httpx.Client) -> BarSeries | None:
         if raw is None or qfq is None:
             continue
         raw_o, raw_h, raw_l, raw_c, raw_v = raw
-        qfq_c = qfq[3]
+        qfq_o, qfq_h, qfq_l, qfq_c, _qfq_v = qfq
         if raw_c <= 0:
             continue
         kept.append(day)
@@ -107,6 +108,10 @@ def load_tencent(symbol: Symbol, client: httpx.Client) -> BarSeries | None:
         highs.append(raw_h)
         lows.append(raw_l)
         closes.append(raw_c)
+        q_opens.append(qfq_o)
+        q_highs.append(qfq_h)
+        q_lows.append(qfq_l)
+        q_closes.append(qfq_c)
         shares = _volume_shares(symbol, raw_v)
         vols.append(shares)
         amounts.append(raw_c * shares)
@@ -123,6 +128,10 @@ def load_tencent(symbol: Symbol, client: httpx.Client) -> BarSeries | None:
         adj=adjs,
         volume=vols,
         amount=amounts,
+        qfq_open=q_opens,
+        qfq_high=q_highs,
+        qfq_low=q_lows,
+        qfq_close=q_closes,
     )
 
 

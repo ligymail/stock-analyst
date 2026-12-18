@@ -575,6 +575,35 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(deleted.status_code, 200)
         self.assertGreaterEqual(deleted.json()["portfolio"]["summary"]["fill_n"], 1)
 
+    def test_qfq_keeps_source_open_high_low(self):
+        from backend.live_feed import _parse_tencent_bars
+        from backend.universe import BarSeries
+
+        parsed = _parse_tencent_bars([["2026-01-29", "1281.376", "1384.096", "1391.376", "1275.436", "100"]])
+        self.assertEqual(parsed["2026-01-29"][:4], (1281.376, 1391.376, 1275.436, 1384.096))
+        symbol = Symbol("600519", "贵州茅台", "A", "白酒", 1506.0, "drift")
+        series = BarSeries(
+            symbol=symbol,
+            dates=["2026-01-28", "2026-01-29"],
+            raw_open=[1300.0, 1335.0],
+            raw_high=[1310.0, 1445.0],
+            raw_low=[1290.0, 1329.06],
+            raw_close=[1305.0, 1437.72],
+            adj=[0.96, 0.9627],
+            volume=[1.0, 1.0],
+            amount=[1.0, 1.0],
+            qfq_open=[1246.376, 1281.376],
+            qfq_high=[1256.376, 1391.376],
+            qfq_low=[1236.376, 1275.436],
+            qfq_close=[1251.376, 1384.096],
+        )
+        opens, highs, lows, closes = series.adjusted("qfq")
+        self.assertEqual((opens[-1], highs[-1], lows[-1], closes[-1]), (1281.376, 1391.376, 1275.436, 1384.096))
+        ratio_open = 1335.0 * (1384.096 / 1437.72)
+        self.assertGreater(abs(ratio_open - opens[-1]), 1.0)
+        raw = series.adjusted("raw")
+        self.assertEqual(raw[0][-1], 1335.0)
+
 
 if __name__ == "__main__":
     unittest.main()

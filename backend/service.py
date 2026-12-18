@@ -77,6 +77,7 @@ def _merge_series(dst: dict, src: dict) -> int:
         richer = new_last == old_last and (
             len(series.dates) > len(old.dates)
             or (len(series.dates) == len(old.dates) and any(abs(a - 1.0) > 1e-9 for a in series.adj))
+            or (len(series.dates) == len(old.dates) and old.qfq_close is None and series.qfq_close is not None)
         )
         if newer or richer:
             dst[code] = series

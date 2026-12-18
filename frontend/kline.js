@@ -31,9 +31,33 @@
   }
 
   function toTime(d) {
-    // Lightweight Charts 接受 'YYYY-MM-DD'
+    // 用年月日对象，避免日期字符串被按本地时区解析后错一天。
     if (!d) return null;
-    return String(d).slice(0, 10);
+    var s = String(d).slice(0, 10);
+    var p = s.split("-");
+    if (p.length !== 3) return s;
+    var year = Number(p[0]), month = Number(p[1]), day = Number(p[2]);
+    if (!year || !month || !day) return s;
+    return { year: year, month: month, day: day };
+  }
+
+  function formatTime(t) {
+    if (!t) return "";
+    if (typeof t === "string") return t.slice(0, 10);
+    if (typeof t === "object" && t.year) {
+      var m = String(t.month).padStart(2, "0");
+      var d = String(t.day).padStart(2, "0");
+      return t.year + "-" + m + "-" + d;
+    }
+    return "";
+  }
+
+  function tickLabel(time, tickMarkType) {
+    var day = formatTime(time);
+    if (!day) return "";
+    if (tickMarkType === 0) return day.slice(0, 4);
+    if (tickMarkType === 1) return day.slice(0, 7);
+    return day.slice(5);
   }
 
   function sma(values, window) {
@@ -86,7 +110,7 @@
     var up = bar.close >= bar.open;
     function n(v) { return v == null || !isFinite(v) ? "—" : Number(v).toFixed(2); }
     el.innerHTML =
-      '<span class="kl-date">' + bar.time + "</span>" +
+      '<span class="kl-date">' + formatTime(bar.time) + "</span>" +
       '<span>开 <b>' + n(bar.open) + "</b></span>" +
       '<span>高 <b>' + n(bar.high) + "</b></span>" +
       '<span>低 <b>' + n(bar.low) + "</b></span>" +
@@ -150,6 +174,10 @@
         fontFamily: "IBM Plex Sans, system-ui, sans-serif",
         fontSize: 11
       },
+      localization: {
+        locale: "zh-CN",
+        dateFormat: "yyyy-MM-dd"
+      },
       grid: {
         vertLines: { color: "#f0ece2" },
         horzLines: { color: "#f0ece2" }
@@ -165,9 +193,10 @@
       },
       timeScale: {
         borderColor: "#e6e0d4",
-        rightOffset: 4,
-        barSpacing: Math.max(4, Math.min(12, Math.floor((main.clientWidth || 700) / Math.max(40, packed.candles.length)))),
-        minBarSpacing: 3
+        rightOffset: 8,
+        barSpacing: Math.max(2, Math.min(12, Math.floor((main.clientWidth || 700) / Math.max(40, packed.candles.length)))),
+        minBarSpacing: 1,
+        tickMarkFormatter: tickLabel
       },
       handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
       handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true }
@@ -228,7 +257,7 @@
         ma20: _ma.ma20 && param.seriesData.get(_ma.ma20) ? param.seriesData.get(_ma.ma20).value : null
       };
       setLegend({
-        time: typeof param.time === "string" ? param.time : (candle.time || ""),
+        time: formatTime(param.time) || formatTime(candle.time),
         open: candle.open,
         high: candle.high,
         low: candle.low,
