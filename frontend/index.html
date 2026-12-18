@@ -573,10 +573,11 @@ function visibleScreenRows(){
   if(screenMarketFilter==='ALL') return rows.slice();
   return rows.filter(function(r){return !r.m||r.m===screenMarketFilter;});
 }
-function marketChip(market){
+function marketChip(market, ind){
   var mk=MKT[market]||MKT.A;
   var cls=market==='A'?'p':(market==='HK'?'b':(market==='F'?'p':'t'));
-  return '<span class="chip '+cls+'">'+mk.label+'</span>';
+  var label=(ind==='银行理财')?'理财':mk.label;
+  return '<span class="chip '+cls+'">'+label+'</span>';
 }
 function shortReason(text){
   var s=String(text||'');
@@ -743,9 +744,16 @@ function viewQuote(){
     if(!pin){
       var sym=null;(window.SYMBOLS||[]).forEach(function(s0){if(s0.c===QUOTE_PIN)sym=s0;});
       var wrow=null;WATCH.forEach(function(w){if(w.c===QUOTE_PIN)wrow=w;});
-      pin=wrow||(sym?{c:sym.c,n:sym.n,m:sym.m,ch:0,p:'—',g:'搜索',cur:MKT[sym.m].cur,es:null,ind:sym.ind}:null);
+      pin=wrow||(sym?{c:sym.c,n:sym.n,m:sym.m,ch:0,p:'—',g:'搜索',cur:(MKT[sym.m]||MKT.F).cur,es:null,ind:sym.ind}:null);
     }
-    if(pin){list=[pin].concat(list.filter(function(w){return w.c!==pin.c;}));quoteStock=0;}
+    if(pin){
+      var pb=window.QUOTES&&QUOTES[pin.c]&&QUOTES[pin.c].bars;
+      if(pb&&pb.length){
+        pin.p=Number(pb[pb.length-1].c).toFixed(pin.m==='F'?3:2);
+        if(pb.length>1&&pb[pb.length-2].c) pin.ch=(pb[pb.length-1].c/pb[pb.length-2].c-1)*100;
+      }
+      list=[pin].concat(list.filter(function(w){return w.c!==pin.c;}));quoteStock=0;
+    }
   }
   if(quoteStock>=list.length) quoteStock=0;
   var s=list[quoteStock]||list[0]||{c:'—',n:'暂无标的',m:mkt,ch:0,p:'—',g:'—',cur:M().cur,es:null};
@@ -759,12 +767,12 @@ function viewQuote(){
     list.map(function(w,i){
       return '<div class="wl-item'+(i===quoteStock?' on':'')+'" data-wi="'+i+'">'+
         '<div class="n">'+w.n+'</div><div>'+chg(w.ch)+'</div>'+
-        '<div class="c">'+marketChip(stockMarket(w))+' '+w.c+' · '+(w.cur||MKT[stockMarket(w)].cur)+'</div><div class="c" style="text-align:right">'+(w.g?escAttr(w.g):'—')+'</div></div>';
+        '<div class="c">'+marketChip(stockMarket(w), w.ind)+' '+w.c+' · '+(w.cur||MKT[stockMarket(w)].cur)+'</div><div class="c" style="text-align:right">'+(w.g?escAttr(w.g):'—')+'</div></div>';
     }).join('')+
     '<div style="padding:9px 12px"><button class="btn sm" style="width:100%" data-watch-add="1">'+ico('plus',12)+'添加股票</button>'+
     '<div class="mini" style="margin-top:7px;line-height:1.5">自选与筛选结果跨市场同列；分组、批量、备注在「自选股」页管理。</div></div></div>';
   var qh='<div class="card" style="margin-bottom:12px"><div class="qhead">'+
-    '<div><div class="nm">'+s.n+' <span class="cd">'+rowSuffix(s)+'</span> '+marketChip(sm)+'</div>'+
+    '<div><div class="nm">'+s.n+' <span class="cd">'+rowSuffix(s)+'</span> '+marketChip(sm, s.ind)+'</div>'+
     '<div style="margin-top:2px"><span class="px num">'+(function(){var q=window.QUOTES&&QUOTES[s.c],bar=q&&q.bars&&q.bars[q.bars.length-1];return bar?Number(bar.c).toLocaleString('en-US',{minimumFractionDigits:(sm==='F'?3:2),maximumFractionDigits:(sm==='F'?3:2)}):s.p;})()+'</span> <span class="pc num '+(function(){var q=window.QUOTES&&QUOTES[s.c],bars=q&&q.bars,bar=bars&&bars[bars.length-1],prev=bars&&bars.length>1?bars[bars.length-2]:null,ch=bar&&prev?(bar.c/prev.c-1)*100:s.ch;return (ch>=0?'up':'down')+'">'+(ch>=0?'+':'')+Number(ch||0).toFixed(2);})()+'%</span>'+
     '<span class="mkchip" style="margin-left:6px">'+MK.cur+'</span></div></div>'+
     '<div class="qmeta">'+
@@ -1804,12 +1812,12 @@ function portDialogHTML(){
   return '<div class="sheetmask" data-port-mask="1"><div class="sheet wide" role="dialog" aria-modal="true" aria-labelledby="portDlgTitle">'+
     '<div class="ttl" id="portDlgTitle">买入</div>'+picked+
     '<div class="glab">搜索</div>'+
-    '<input id="portSearch" maxlength="40" placeholder="如 600519 / 腾讯 / AAPL / 沪深300ETF" value="'+escAttr(portDlg.query||'')+'" autocomplete="off" />'+
+    '<input id="portSearch" maxlength="40" placeholder="如 600519 / 浦银中短债C / 周周宝" value="'+escAttr(portDlg.query||'')+'" autocomplete="off" />'+
     '<div class="hits" id="portHits">'+(hits||'<div class="mini" style="padding:10px">输入代码或名称后显示匹配结果</div>')+'</div>'+
     '<div class="grid2">'+
       '<div><div class="glab">日期</div><input id="portDate" type="date" max="'+escAttr(today)+'" value="'+escAttr(portDlg.date||today)+'" /></div>'+
       '<div><div class="glab">价格</div><input id="portPrice" type="number" min="0" step="0.001" value="'+escAttr(portDlg.price||'')+'" placeholder="成交价" /></div>'+
-      '<div><div class="glab">数量</div><input id="portQty" type="number" min="0" step="1" value="'+escAttr(portDlg.qty||'')+'" placeholder="股 / 份" /></div>'+
+      '<div><div class="glab">数量</div><input id="portQty" type="number" min="0" step="'+(portDlg.market==='F'?'0.01':'1')+'" value="'+escAttr(portDlg.qty||'')+'" placeholder="股 / 份" /></div>'+
       '<div><div class="glab">市场</div><input value="'+escAttr(portDlg.ml||'')+'" disabled /></div>'+
     '</div>'+
     '<div class="fee" id="portFeeBox">'+escAttr(portDlg.feeText||'选中标的并填写价格、数量后，手续费自动计算')+'</div>'+
@@ -1849,7 +1857,7 @@ function refreshPortFee(){
     if(box) box.textContent='填写价格和数量后，手续费按市场通行规则自动计算';
     return;
   }
-  fetch('/api/portfolio/fee?market='+encodeURIComponent(portDlg.market)+'&side='+encodeURIComponent(portDlg.side)+'&price='+encodeURIComponent(price)+'&qty='+encodeURIComponent(qty))
+  fetch('/api/portfolio/fee?market='+encodeURIComponent(portDlg.market)+'&side='+encodeURIComponent(portDlg.side)+'&price='+encodeURIComponent(price)+'&qty='+encodeURIComponent(qty)+'&code='+encodeURIComponent(portDlg.code||''))
     .then(function(r){ return r.json().then(function(j){ if(!r.ok) throw new Error((j&&j.detail)||'手续费计算失败'); return j; }); })
     .then(function(j){
       portDlg.fee=j.fee;
@@ -1975,14 +1983,18 @@ function afterRender(p){
     if(phit && portDlg){
       var hit=(portDlg.hits||[])[Number(phit.getAttribute('data-port-hit'))];
       if(!hit) return;
-      portDlg.code=hit.c; portDlg.name=hit.n; portDlg.market=hit.m; portDlg.ml=hit.ml||hit.m; portDlg.quote=hit.quote||'';
+      portDlg.code=hit.c; portDlg.name=hit.n; portDlg.market=hit.m; portDlg.ml=hit.ml||hit.m; portDlg.quote=hit.quote||''; portDlg.saa=hit.saa||'';
       portDlg.query=hit.c;
       portDlg.hits=[];
       portDlg.err='';
-      fetch('/api/symbols/last?code='+encodeURIComponent(hit.c)+'&market='+encodeURIComponent(hit.m)+'&quote='+encodeURIComponent(hit.quote||''))
+      fetch('/api/symbols/last?code='+encodeURIComponent(hit.c)+'&market='+encodeURIComponent(hit.m)+'&quote='+encodeURIComponent(hit.quote||'')+'&saa='+encodeURIComponent(hit.saa||''))
         .then(function(r){ return r.json().then(function(j){ if(!r.ok) throw new Error((j&&j.detail)||'最新价暂时取不到'); return j; }); })
         .then(function(j){
           if(!portDlg) return;
+          var qtyEl=document.getElementById('portQty');
+          var dateEl=document.getElementById('portDate');
+          if(qtyEl && qtyEl.value) portDlg.qty=qtyEl.value;
+          if(dateEl && dateEl.value) portDlg.date=dateEl.value;
           portDlg.price=j.price;
           if(j.name && !portDlg.name) portDlg.name=j.name;
           render();
@@ -2142,28 +2154,36 @@ function afterRender(p){
       var ain=document.getElementById('watchAddInput');
       var query=ain?String(ain.value||'').trim():'';
       if(!query){watchComposer=null;render();return;}
-      var hit=null;
-      (window.SYMBOLS||[]).forEach(function(s){
-        if(hit) return;
-        if(s.c===query.toUpperCase()||s.n.indexOf(query)>=0) hit=s;
-      });
-      if(!hit){
-        var tip=document.querySelector('.composer .hint');
-        if(tip) tip.textContent='样本中没有这只股票，请换代码或名称再试。';
-        return;
-      }
-      var group=watchGroup==='全部'?'观察池':watchGroup;
-      rememberWatchGroup(group);
-      watchComposer=null;
-      if(typeof postJSON==='function'){
-        postJSON('/api/watch',{code:hit.c,group:group}).then(function(){
-          watchGroup=group;
-          return reloadSnap();
-        }).catch(function(){});
-      }else{
-        watchGroup=group;
-        render();
-      }
+      var tip=document.querySelector('.composer .hint');
+      if(tip) tip.textContent='正在搜索…';
+      fetch('/api/symbols/search?q='+encodeURIComponent(query))
+        .then(function(r){ return r.json().then(function(j){ if(!r.ok) throw new Error((j&&j.detail)||'搜索失败'); return j; }); })
+        .then(function(j){
+          var hits=j.hits||[];
+          var hit=null;
+          var qu=query.toUpperCase();
+          hits.forEach(function(s){
+            if(hit) return;
+            if(s.c===qu||s.n===query) hit=s;
+          });
+          if(!hit) hit=hits[0]||null;
+          if(!hit){
+            if(tip) tip.textContent='没有匹配的标的，请换代码或名称再试。';
+            return;
+          }
+          var group=watchGroup==='全部'?'观察池':watchGroup;
+          rememberWatchGroup(group);
+          return postJSON('/api/symbols/open',{code:hit.c,name:hit.n,market:hit.m,saa:hit.saa||''}).then(function(){
+            watchComposer=null;
+            return postJSON('/api/watch',{code:hit.c,group:group});
+          }).then(function(){
+            watchGroup=group;
+            return reloadSnap();
+          });
+        })
+        .catch(function(err){
+          if(tip) tip.textContent=(err&&err.message)||'没有这只标的的真实行情';
+        });
       return;
     }
     var no=e.target.closest('[data-notifyopen]');

@@ -124,6 +124,10 @@ function installCharts() {
       var pin = null;
       for (var pi = 0; pi < list.length; pi++) if (list[pi].c === QUOTE_PIN) pin = list[pi];
       if (!pin) pin = { c: QUOTE_PIN };
+      if (!pin.m) {
+        (SYMBOLS || []).forEach(function (s0) { if (s0.c === pin.c) pin.m = s0.m; });
+        (WATCH || []).forEach(function (w0) { if (w0.c === pin.c) pin.m = w0.m; });
+      }
       list = [pin].concat(list.filter(function (w) { return w.c !== pin.c; }));
     }
     var s = list[quoteStock] || list[0];
@@ -133,7 +137,7 @@ function installCharts() {
       return;
     }
     if (window.KLine && window.KLine.available()) {
-      window.KLine.render(host, bars, { period: period, hideMa: period !== "日线" });
+      window.KLine.render(host, bars, { period: period, hideMa: period !== "日线", digits: s && s.m === "F" ? 4 : 2 });
       return;
     }
     prevBuild(host);
@@ -263,29 +267,58 @@ function bootAnalyst() {
   var box = document.getElementById("qsearch");
   var drop = document.getElementById("qdrop");
   if (box && drop) {
+    var searchTimer = null;
+    var searchHits = [];
     box.addEventListener("input", function () {
-      var q = box.value.trim().toLowerCase();
-      if (!q || !SYMBOLS.length) { drop.style.display = "none"; return; }
-      var hits = SYMBOLS.filter(function (s) { return s.c.toLowerCase().indexOf(q) >= 0 || s.n.toLowerCase().indexOf(q) >= 0; }).slice(0, 8);
-      drop.innerHTML = hits.map(function (s) {
-        return '<div data-jump="' + s.c + '" style="padding:8px 12px;cursor:pointer;font-size:12.5px"><b>' + s.c + "</b> " + s.n + ' <span class="chip t">' + s.m + "</span></div>";
-      }).join("") || '<div style="padding:8px 12px;color:var(--muted);font-size:12px">无匹配</div>';
+      var q = box.value.trim();
+      if (!q) { drop.style.display = "none"; return; }
+      drop.innerHTML = '<div style="padding:8px 12px;color:var(--muted);font-size:12px">正在搜索…</div>';
       drop.style.display = "block";
+      if (searchTimer) clearTimeout(searchTimer);
+      searchTimer = setTimeout(function () {
+        fetch("/api/symbols/search?q=" + encodeURIComponent(q))
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            searchHits = j.hits || [];
+            drop.innerHTML = searchHits.map(function (s, i) {
+              return '<div data-jump="' + i + '" style="padding:8px 12px;cursor:pointer;font-size:12.5px"><b>' + s.c + "</b> " + s.n + ' <span class="chip t">' + (s.ml || s.m) + "</span></div>";
+            }).join("") || '<div style="padding:8px 12px;color:var(--muted);font-size:12px">无匹配</div>';
+            drop.style.display = "block";
+          })
+          .catch(function () {
+            drop.innerHTML = '<div style="padding:8px 12px;color:var(--muted);font-size:12px">搜索失败</div>';
+          });
+      }, 220);
     });
     drop.addEventListener("click", function (e) {
       var row = e.target.closest("[data-jump]");
       if (!row) return;
-      var code = row.getAttribute("data-jump");
-      var sym = null;
-      SYMBOLS.forEach(function (s) { if (s.c === code) sym = s; });
-      if (sym) mkt = sym.m;
-      QUOTE_PIN = code;
-      quoteStock = 0;
-      cur = "quote";
+      var hit = searchHits[Number(row.getAttribute("data-jump"))];
+      if (!hit) return;
       drop.style.display = "none";
       box.value = "";
-      syncNav();
-      render();
+      postJSON("/api/symbols/open", { code: hit.c, name: hit.n, market: hit.m, saa: hit.saa || "" })
+        .then(function () { return reloadSnap(); })
+        .then(function () {
+          if (hit.m) mkt = hit.m;
+          QUOTE_PIN = hit.c;
+          quoteStock = 0;
+          cur = "quote";
+          syncNav();
+          render();
+          return fetch("/api/quote/" + encodeURIComponent(hit.c) + "?adjust=" + encodeURIComponent(window.ADJ || "qfq")).then(asJSON);
+        })
+        .then(function (pack) {
+          if (pack && pack.bars) {
+            QUOTES[hit.c] = QUOTES[hit.c] || {};
+            QUOTES[hit.c].bars = pack.bars;
+            render();
+          }
+        })
+        .catch(function () {
+          drop.innerHTML = '<div style="padding:8px 12px;color:var(--muted);font-size:12px">没有这只标的的真实行情</div>';
+          drop.style.display = "block";
+        });
     });
   }
     function currentQuoteCode() {

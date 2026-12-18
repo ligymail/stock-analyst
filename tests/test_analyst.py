@@ -624,6 +624,55 @@ class ApiTest(unittest.TestCase):
         self.assertIn(("F", "510300"), got)
         self.assertIn(("F", "006437"), got)
 
+    def test_fund_and_wealth_search_parsers(self):
+        from backend.symbol_search import parse_fund_hits
+        from backend.wealth_feed import parse_cmb_hits
+
+        funds = parse_fund_hits(
+            {
+                "Datas": [
+                    {"CODE": "021399", "NAME": "广发中证红利ETF发起式联接A", "CATEGORY": 700, "CATEGORYDESC": "基金"},
+                    {"CODE": "006437", "NAME": "浦银中短债C", "CATEGORY": 700, "CATEGORYDESC": "基金"},
+                    {"CODE": "600519", "NAME": "贵州茅台", "CATEGORY": 150, "CATEGORYDESC": "沪市"},
+                ]
+            }
+        )
+        self.assertEqual([row["c"] for row in funds], ["021399", "006437"])
+        wealth = parse_cmb_hits(
+            {
+                "body": {
+                    "search": {
+                        "result": {
+                            "finance": [
+                                {
+                                    "code": "ZX040225",
+                                    "title": "信银安盈象固收稳利七天持有期275号B",
+                                    "description": "周周宝",
+                                    "source": {
+                                        "RIP_COD": "ZX040225",
+                                        "SAA_COD": "D07",
+                                        "SHT_SNM": "安盈象七天275号",
+                                        "JJB_TDS": "周周宝",
+                                    },
+                                },
+                                {
+                                    "code": "508603",
+                                    "title": "招睿嘉盈(红利)随心领三年1号A",
+                                    "description": "",
+                                    "source": {"RIP_COD": "508603", "SAA_COD": "D07", "SHT_SNM": "嘉盈随心领三年1号", "JJB_TDS": ""},
+                                },
+                            ]
+                        }
+                    }
+                }
+            },
+            "周周宝",
+        )
+        self.assertEqual(len(wealth), 1)
+        self.assertEqual(wealth[0]["c"], "ZX040225")
+        self.assertEqual(wealth[0]["saa"], "D07")
+        self.assertEqual(wealth[0]["ml"], "理财")
+
     def test_portfolio_auto_fee_and_partial_sell(self):
         from backend.markets import trade_cost
 

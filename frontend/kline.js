@@ -9,6 +9,7 @@
   var _host = null;
   var _ro = null;
   var _bars = [];
+  var _priceDigits = 2;
 
   function available() {
     return !!(global.LightweightCharts && global.LightweightCharts.createChart);
@@ -108,7 +109,8 @@
       return;
     }
     var up = bar.close >= bar.open;
-    function n(v) { return v == null || !isFinite(v) ? "—" : Number(v).toFixed(2); }
+    var digits = _priceDigits || 2;
+    function n(v) { return v == null || !isFinite(v) ? "—" : Number(v).toFixed(digits); }
     el.innerHTML =
       '<span class="kl-date">' + formatTime(bar.time) + "</span>" +
       '<span>开 <b>' + n(bar.open) + "</b></span>" +
@@ -142,6 +144,7 @@
       host.innerHTML = '<div class="empty" style="padding:28px 16px"><div class="t">图表组件未加载</div><div class="d">请检查 vendor/lightweight-charts 是否可访问。</div></div>';
       return;
     }
+    _priceDigits = options.digits === 4 ? 4 : 2;
     bars = (bars || []).filter(function (b) { return b && b.d != null; });
     if (!bars.length) {
       destroy();
@@ -207,7 +210,8 @@
       downColor: "#1f9d55",
       borderVisible: false,
       wickUpColor: "#d0342c",
-      wickDownColor: "#1f9d55"
+      wickDownColor: "#1f9d55",
+      priceFormat: { type: "price", precision: _priceDigits, minMove: _priceDigits === 4 ? 0.0001 : 0.01 }
     });
     _candle.setData(packed.candles);
 

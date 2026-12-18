@@ -8,6 +8,8 @@ import json
 import os
 import threading
 import time
+
+import httpx
 from dataclasses import replace
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
@@ -28,7 +30,32 @@ from backend import live_feed
 from backend import portfolio as portfolio_lib
 from backend import tushare_client
 from backend.store import load_market_cache, save_market_cache
-from backend.universe import SYMBOLS, BarSeries, build_universe, last_signal_ok
+from backend.symbol_search import fund_profile
+from backend.tushare_client import is_exchange_fund
+from backend.universe import SYMBOLS, BarSeries, Symbol, build_universe, last_signal_ok
+from backend.wealth_feed import is_fund_code, is_wealth_code, load_wealth_nav, wealth_name
+
+def instrument_fee(code: str, market: str, side: str, notional: float) -> tuple[float, str]:
+    """股票和场内基金按市场佣金；场外基金按申购费率；银行理财按 0 记账。"""
+    code = (code or "").strip().upper()
+    side = (side or "buy").strip().lower()
+    if notional <= 0:
+        return 0.0, ""
+    if market == "F" and is_wealth_code(code):
+        return 0.0, "银行理财申赎费以产品说明书为准，此处按 0 计"
+    if market == "F" and is_fund_code(code) and not is_exchange_fund(code):
+        if side == "sell":
+            return 0.0, "场外基金赎回费按持有期，此处未计入"
+        from backend.symbol_search import fund_buy_rate
+
+        rate = fund_buy_rate(code)
+        if rate is None:
+            return 0.0, "申购费暂时取不到，按 0 计"
+        fee = round(notional * rate / 100.0, 2)
+        return fee, f"申购费 {rate:g}%"
+    fee = trade_cost(market, notional, side)
+    return fee, ""
+
 
 PROMPT_VERSION = "v1.3"
 SOURCE = "本地研究样本"
@@ -713,11 +740,7 @@ class World:
             "logs": self._all_logs(),
             "inbox": self.inbox,
             "unread": sum(1 for item in self.inbox if not item["read"]),
-            "symbols": [
-                {"c": s.code, "n": s.name, "m": s.market, "ind": s.industry}
-                for s in SYMBOLS
-                if s.code in self.series
-            ],
+            "symbols": self._symbol_rows(),
             "rules": self._rules(self.version("v3")),
             "source": self.source,
             "prompt": PROMPT_VERSION,
@@ -774,9 +797,9 @@ class World:
                 "g": row["group"],
                 "note": row["note"],
                 "cur": MARKETS[row["market"]].currency,
-                "o": _px(frame.open[i]),
-                "h": _px(frame.high[i]),
-                "l": _px(frame.low[i]),
+                "o": _px(frame.open[i], 3 if row["market"] == "F" else 2),
+                "h": _px(frame.high[i], 3 if row["market"] == "F" else 2),
+                "l": _px(frame.low[i], 3 if row["market"] == "F" else 2),
                 "vol": _vol_text(series.volume[i], row["market"]),
                 "amt": _amt_text(series.amount[i]),
             })
@@ -823,9 +846,9 @@ class World:
                 "note": meta["note"],
                 "cur": MARKETS[symbol.market].currency,
                 "star": meta["star"],
-                "o": _px(frame.open[i]),
-                "h": _px(frame.high[i]),
-                "l": _px(frame.low[i]),
+                "o": _px(frame.open[i], 3 if symbol.market == "F" else 2),
+                "h": _px(frame.high[i], 3 if symbol.market == "F" else 2),
+                "l": _px(frame.low[i], 3 if symbol.market == "F" else 2),
                 "vol": _vol_text(self.series[code].volume[i], symbol.market),
                 "amt": _amt_text(self.series[code].amount[i]),
                 "date": frame.dates[i],
@@ -1164,7 +1187,11 @@ class World:
         self.sims = []
         watch = state.get("watch")
         if isinstance(watch, dict):
-            self.watch = {code: meta for code, meta in watch.items() if code in self.symbols}
+            self.watch = {
+                str(code).strip().upper(): meta
+                for code, meta in watch.items()
+                if str(code).strip() and isinstance(meta, dict)
+            }
         notes = state.get("notifications")
         if isinstance(notes, list):
             kept = [note for note in notes if isinstance(note, dict) and not _demo_note(note)]
@@ -1246,6 +1273,8 @@ class World:
                     continue
                 if value > 0:
                     self.portfolio_marks[str(code).upper()[:12]] = value
+        self.ensure_saved_instruments()
+        self.watch = {code: meta for code, meta in self.watch.items() if code in self.series}
         self.refresh_screens()
 
     def quote_bars(self, code: str, mode: str) -> dict:
@@ -1335,7 +1364,80 @@ class World:
             "disclaimer": "AI 生成，仅供研究辅助，不构成投资建议。",
         }
 
+    def _symbol_rows(self) -> list[dict]:
+        rows = []
+        seen: set[str] = set()
+        for symbol in list(SYMBOLS) + [self.symbols[code] for code in self.symbols if code not in {s.code for s in SYMBOLS}]:
+            if symbol.code in seen or symbol.code not in self.series:
+                continue
+            seen.add(symbol.code)
+            rows.append({"c": symbol.code, "n": symbol.name, "m": symbol.market, "ind": symbol.industry})
+        return rows
+
+    def _live_feed(self) -> bool:
+        mode = (os.environ.get("ANALYST_FEED") or "auto").strip().lower()
+        return mode not in ("sample", "local", "0", "off")
+
+    def ensure_instrument(self, code: str, name: str = "", market: str = "", saa: str = "") -> Symbol:
+        code = code.strip().upper()
+        if code in self.series and code in self.symbols:
+            return self.symbols[code]
+        if not self._live_feed():
+            raise KeyError(code)
+        market = (market or "").strip().upper()
+        name = (name or "").strip()
+        series = None
+        if saa or is_wealth_code(code) or (market == "F" and not is_fund_code(code)):
+            label = name or wealth_name(code) or code
+            symbol = Symbol(code, label, "F", "银行理财", 1.0, "drift")
+            if saa:
+                from backend.wealth_feed import _SAA
+
+                _SAA[code] = saa.strip().upper()
+            series = load_wealth_nav(symbol)
+            if series is not None:
+                symbol = series.symbol
+        elif market in ("A", "HK", "US") or (market == "F" and is_exchange_fund(code)):
+            if market not in MARKETS:
+                raise KeyError(code)
+            symbol = Symbol(code, name or code, market, "搜索", 1.0, "drift")
+            series = live_feed._load_one(symbol)[1]
+        elif is_fund_code(code) and not is_exchange_fund(code):
+            profile_name, _rate = fund_profile(code)
+            symbol = Symbol(code, name or profile_name or code, "F", "场外基金", 1.0, "drift")
+            with httpx.Client(timeout=live_feed.TIMEOUT, headers=live_feed.HEADERS, follow_redirects=True) as client:
+                series = live_feed.load_fund_nav(symbol, client)
+        else:
+            raise KeyError(code)
+        if series is None:
+            raise KeyError(code)
+        self.symbols[code] = series.symbol
+        self.series[code] = series
+        self.qfq[code] = make_frame(series, "qfq")
+        self.hfq[code] = make_frame(series, "hfq")
+        return series.symbol
+
+    def ensure_saved_instruments(self) -> None:
+        if not self._live_feed():
+            return
+        codes = set(self.watch) | {str(fill.get("code") or "") for fill in self.portfolio_fills}
+        codes |= {str(note.get("code") or "") for note in self.notifications if isinstance(note, dict)}
+        for code in codes:
+            if not code or code in self.series:
+                continue
+            fill = next((row for row in self.portfolio_fills if row.get("code") == code), None)
+            try:
+                self.ensure_instrument(
+                    code,
+                    name=str((fill or {}).get("name") or ""),
+                    market=str((fill or {}).get("market") or ""),
+                )
+            except KeyError:
+                continue
+
     def add_watch(self, code: str, group: str = "观察池") -> None:
+        if code not in self.symbols or code not in self.series:
+            self.ensure_instrument(code)
         if code not in self.symbols:
             raise KeyError(code)
         self.watch[code] = {"group": group, "note": "", "star": False}
@@ -1400,11 +1502,16 @@ class World:
         if market not in MARKETS:
             raise ValueError("市场只能是 A / HK / US / 基金")
         payload["market"] = market
+        if code not in self.series and self._live_feed():
+            try:
+                self.ensure_instrument(code, name=str(payload.get("name") or ""), market=market)
+            except KeyError:
+                pass
         auto_fee = bool(payload.pop("auto_fee", False)) or payload.get("fee") is None
         if auto_fee:
             price = float(payload.get("price") or 0)
             qty = float(payload.get("qty") or 0)
-            payload["fee"] = trade_cost(market, price * qty, str(payload.get("side") or "buy"))
+            payload["fee"] = instrument_fee(code, market, str(payload.get("side") or "buy"), price * qty)[0]
         fill_id = portfolio_lib.new_fill_id(self.portfolio_fills, self.now)
         fill = portfolio_lib.normalize_fill(payload, fill_id=fill_id)
         trial = self.portfolio_fills + [fill]

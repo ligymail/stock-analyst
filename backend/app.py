@@ -16,9 +16,9 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from backend.auth import COOKIE, SESSION_SECONDS, authenticate, close_session, open_session, register_user, user_from_token
-from backend.markets import MARKETS, cost_params, trade_cost
+from backend.markets import MARKETS, cost_params
 from backend.symbol_search import QUOTE_KEY, last_quote, search_symbols
-from backend.service import World, _demo_note, _demo_sim
+from backend.service import World, _demo_note, _demo_sim, instrument_fee
 from backend.store import has_user_state, list_user_ids, load_state, load_user_state, save_user_state
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -360,9 +360,13 @@ def add_watch(body: WatchIn, request: Request):
     code = _code(body.code)
     group = re.sub(r"[<>&\"'`]", "", body.group or "").strip()[:20] or "观察池"
     try:
+        world().ensure_instrument(code)
+    except KeyError:
+        pass
+    try:
         world().add_watch(code, group)
     except KeyError:
-        raise HTTPException(status_code=404, detail="样本中没有这只股票") from None
+        raise HTTPException(status_code=404, detail="没有这只标的的真实行情") from None
     return _commit(request)
 
 
@@ -404,8 +408,12 @@ def set_portfolio_mark(body: PortfolioMarkIn, request: Request):
 @api.post("/api/analyze")
 def analyze(body: AnalyzeIn):
     code = _code(body.code)
-    if code not in world().symbols:
-        raise HTTPException(status_code=404, detail="样本中没有这只股票")
+    try:
+        world().ensure_instrument(code)
+    except KeyError:
+        pass
+    if code not in world().symbols or code not in world().series:
+        raise HTTPException(status_code=404, detail="没有这只标的的真实行情")
     return world().analyze(code)
 
 
@@ -555,8 +563,12 @@ class NotifyIn(BaseModel):
 @api.post("/api/notify")
 def create_notify(body: NotifyIn, request: Request):
     code = _code(body.code)
-    if code not in world().symbols:
-        raise HTTPException(status_code=404, detail="样本中没有这只股票")
+    try:
+        world().ensure_instrument(code)
+    except KeyError:
+        pass
+    if code not in world().symbols or code not in world().series:
+        raise HTTPException(status_code=404, detail="没有这只标的的真实行情")
     world().add_notification(code)
     return _commit(request, world().symbols[code].market)
 
@@ -589,8 +601,25 @@ def symbol_search(q: str = ""):
     return {"q": q, "hits": search_symbols(q)}
 
 
+class OpenIn(BaseModel):
+    code: str
+    name: str = ""
+    market: str = ""
+    saa: str = ""
+
+
+@api.post("/api/symbols/open")
+def symbol_open(body: OpenIn):
+    code = _code(body.code)
+    try:
+        symbol = world().ensure_instrument(code, body.name, body.market, body.saa)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="没有这只标的的真实行情") from None
+    return {"c": symbol.code, "n": symbol.name, "m": symbol.market}
+
+
 @api.get("/api/symbols/last")
-def symbol_last(code: str, market: str = "A", quote: str = ""):
+def symbol_last(code: str, market: str = "A", quote: str = "", saa: str = ""):
     code = _code(code)
     market = (market or "A").strip().upper()
     if market not in MARKETS:
@@ -599,7 +628,7 @@ def symbol_last(code: str, market: str = "A", quote: str = ""):
     if quote and not QUOTE_KEY.match(quote):
         raise HTTPException(status_code=400, detail="行情代码不正确")
     try:
-        return last_quote(code, market, quote)
+        return last_quote(code, market, quote, saa)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from None
     except Exception as exc:  # noqa: BLE001
@@ -616,17 +645,25 @@ def _fee_text(market: str, side: str) -> str:
 
 
 @api.get("/api/portfolio/fee")
-def portfolio_fee(market: str = "A", side: str = "buy", price: float = 0, qty: float = 0):
+def portfolio_fee(market: str = "A", side: str = "buy", price: float = 0, qty: float = 0, code: str = ""):
     market = (market or "A").strip().upper()
     side = (side or "buy").strip().lower()
     if market not in MARKETS:
         raise HTTPException(status_code=400, detail="市场不正确")
     if side not in ("buy", "sell"):
         raise HTTPException(status_code=400, detail="方向只能是买入或卖出")
+    code = (code or "").strip().upper()
+    if code and not CODE.match(code):
+        raise HTTPException(status_code=400, detail="代码格式不正确")
     if price <= 0 or qty <= 0:
         return {"fee": 0.0, "market": market, "side": side}
     try:
-        fee = trade_cost(market, float(price) * float(qty), side)
+        symbol = world().symbols.get(code)
+        fee_market = market
+        if symbol is not None and symbol.industry == "银行理财":
+            fee, text = 0.0, "银行理财申赎费以产品说明书为准，此处按 0 计"
+        else:
+            fee, text = instrument_fee(code, fee_market, side, float(price) * float(qty))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     rule = MARKETS[market]
@@ -634,7 +671,7 @@ def portfolio_fee(market: str = "A", side: str = "buy", price: float = 0, qty: f
         "fee": fee,
         "market": market,
         "side": side,
-        "text": _fee_text(market, side),
+        "text": text or _fee_text(market, side),
         "commission": rule.commission,
         "min_commission": rule.min_commission,
     }
@@ -644,7 +681,12 @@ def portfolio_fee(market: str = "A", side: str = "buy", price: float = 0, qty: f
 def quote(code: str, adjust: str = "qfq"):
     code = _code(code)
     if code not in world().series:
-        raise HTTPException(status_code=404, detail="没有这只股票的真实行情")
+        try:
+            world().ensure_instrument(code)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="没有这只标的的真实行情") from None
+    if code not in world().series:
+        raise HTTPException(status_code=404, detail="没有这只标的的真实行情")
     if adjust not in ("qfq", "raw"):
         raise HTTPException(status_code=400, detail="复权口径不正确")
     return world().quote_bars(code, adjust)
