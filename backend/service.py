@@ -117,8 +117,8 @@ def default_versions() -> list[dict]:
     ]
 
 
-def _px(value: float) -> str:
-    return f"{value:,.2f}"
+def _px(value: float, digits: int = 2) -> str:
+    return f"{value:,.{digits}f}"
 
 
 def _wan(value: float) -> str:
@@ -783,7 +783,7 @@ class World:
                 "n": row["name"],
                 "m": row["market"],
                 "ind": row["industry"],
-                "p": _px(row["close"]),
+                "p": _px(row["close"], 3 if row["market"] == "F" else 2),
                 "ch": round(row["chg"], 2),
                 "hits": [[h.text, h.kind] for h in row["hits"]],
                 "r": rank["reason"],
@@ -834,7 +834,7 @@ class World:
                 "n": symbol.name,
                 "m": symbol.market,
                 "ind": symbol.industry,
-                "p": _px(frame.close[i]),
+                "p": _px(frame.close[i], 3 if symbol.market == "F" else 2),
                 "ch": round(chg, 2),
                 "es": symbol.sentiment,
                 "g": meta["group"],
@@ -941,7 +941,7 @@ class World:
                 "n": row["name"],
                 "m": row["market"],
                 "ind": row["industry"],
-                "p": _px(row["close"]),
+                "p": _px(row["close"], 3 if row["market"] == "F" else 2),
                 "ch": round(row["chg"], 2),
                 "hits": [[h.text, h.kind] for h in row["hits"]],
                 "date": row["date"],

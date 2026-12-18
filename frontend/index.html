@@ -717,7 +717,7 @@ function asOf(){
   var src=window.LIVE_ON?(window.DATA_TAG||'真实行情'):'待加载';
   return {d:d,src:src,text:'数据日期 '+d+' · '+src};
 }
-function srcBar(date,src,extra){return '<div class="src">'+ico('doc',13)+'<span>数据日期 <b style="color:var(--ink)">'+date+'</b></span><span class="sep">·</span><span>来源 '+src+'</span>'+(extra?'<span class="sep">·</span><span>'+extra+'</span>':'')+'<span class="sep">·</span><span>口径 前复权</span></div>'}
+function srcBar(date,src,extra){return '<div class="src">'+ico('doc',13)+'<span>数据日期 <b style="color:var(--ink)">'+date+'</b></span><span class="sep">·</span><span>来源 '+src+'</span>'+(extra?'<span class="sep">·</span><span>'+extra+'</span>':'')+'<span class="sep">·</span><span>口径 '+(window.ADJ==='raw'?'不复权':'前复权')+'</span></div>'}
 function emptyBox(icon,title,desc,impact,btn){
   return '<div class="empty"><div class="ic">'+ico(icon,19)+'</div><div class="t">'+title+'</div><div class="d">'+desc+'</div>'+(impact?'<div class="i">'+impact+'</div>':'')+(btn?'<div style="margin-top:8px;display:flex;gap:8px">'+btn+'</div>':'')+'</div>';
 }
@@ -834,12 +834,12 @@ function viewQuote(){
     '<div class="mini" style="margin-top:7px;line-height:1.5">自选与筛选结果跨市场同列；分组、批量、备注在「自选股」页管理。</div></div></div>';
   var qh='<div class="card" style="margin-bottom:12px"><div class="qhead">'+
     '<div><div class="nm">'+s.n+' <span class="cd">'+rowSuffix(s)+'</span> '+marketChip(sm)+'</div>'+
-    '<div style="margin-top:2px"><span class="px num">'+(function(){var q=window.QUOTES&&QUOTES[s.c],bar=q&&q.bars&&q.bars[q.bars.length-1];return bar?Number(bar.c).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):s.p;})()+'</span> <span class="pc num '+(function(){var q=window.QUOTES&&QUOTES[s.c],bars=q&&q.bars,bar=bars&&bars[bars.length-1],prev=bars&&bars.length>1?bars[bars.length-2]:null,ch=bar&&prev?(bar.c/prev.c-1)*100:s.ch;return (ch>=0?'up':'down')+'">'+(ch>=0?'+':'')+Number(ch||0).toFixed(2);})()+'%</span>'+
+    '<div style="margin-top:2px"><span class="px num">'+(function(){var q=window.QUOTES&&QUOTES[s.c],bar=q&&q.bars&&q.bars[q.bars.length-1];return bar?Number(bar.c).toLocaleString('en-US',{minimumFractionDigits:(sm==='F'?3:2),maximumFractionDigits:(sm==='F'?3:2)}):s.p;})()+'</span> <span class="pc num '+(function(){var q=window.QUOTES&&QUOTES[s.c],bars=q&&q.bars,bar=bars&&bars[bars.length-1],prev=bars&&bars.length>1?bars[bars.length-2]:null,ch=bar&&prev?(bar.c/prev.c-1)*100:s.ch;return (ch>=0?'up':'down')+'">'+(ch>=0?'+':'')+Number(ch||0).toFixed(2);})()+'%</span>'+
     '<span class="mkchip" style="margin-left:6px">'+MK.cur+'</span></div></div>'+
     '<div class="qmeta">'+
     (function(){
       var q=window.QUOTES&&QUOTES[s.c], bar=q&&q.bars&&q.bars[q.bars.length-1];
-      if(bar) return [['开盘',Number(bar.o).toFixed(2)],['最高',Number(bar.h).toFixed(2)],['最低',Number(bar.l).toFixed(2)],['成交量',s.vol||'—'],['成交额',s.amt||'—']];
+      if(bar){var dg=sm==='F'?3:2;return [['开盘',Number(bar.o).toFixed(dg)],['最高',Number(bar.h).toFixed(dg)],['最低',Number(bar.l).toFixed(dg)],['成交量',s.vol||'—'],['成交额',s.amt||'—']];}
       if(s.o) return [['开盘',s.o],['最高',s.h],['最低',s.l],['成交量',s.vol||'—'],['成交额',s.amt||'—']];
       return [['开盘','—'],['最高','—'],['最低','—'],['成交量','—'],['成交额','—']];
     })().map(function(x){
