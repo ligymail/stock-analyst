@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from backend.auth import COOKIE, SESSION_SECONDS, authenticate, close_session, open_session, register_user, user_from_token
 from backend.markets import MARKETS, cost_params
-from backend.service import World
+from backend.service import World, _demo_note, _demo_sim
 from backend.store import has_user_state, list_user_ids, load_state, load_user_state, save_user_state
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -130,6 +130,11 @@ def bind_user(user_id: int) -> None:
             state = legacy if legacy is not None else copy.deepcopy(engine.template)
             save_user_state(user_id, state)
         engine.restore_state(state)
+        had_demo = any(_demo_sim(item) for item in (state.get("sims") or []) if isinstance(item, dict)) or any(
+            _demo_note(item) for item in (state.get("notifications") or []) if isinstance(item, dict)
+        )
+        if had_demo:
+            save_user_state(user_id, engine.export_state())
         book = {
             "watch": engine.watch,
             "notifications": engine.notifications,

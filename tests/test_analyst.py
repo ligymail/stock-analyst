@@ -46,6 +46,7 @@ class AnalystTest(unittest.TestCase):
     def setUpClass(cls):
         now = datetime(2026, 12, 15, 12, 39, tzinfo=ZoneInfo("Asia/Shanghai"))
         cls.world = World(now)
+        cls.boot = cls.world.snapshot()
 
     def test_indicator_prefix_stable(self):
         data = [float(i) for i in range(1, 40)]
@@ -77,8 +78,12 @@ class AnalystTest(unittest.TestCase):
         self.assertNotIn("301999", codes)
         for row in rows:
             self.assertTrue(row["hits"])
-            if row["market"] != "A":
-                self.assertIsNone(row["sentiment"])
+            self.assertIsNone(row["sentiment"])
+        quote = self.world.snapshot()["quotes"]["600519"]
+        self.assertEqual(quote["news"], [])
+        self.assertIsNone(quote["sentiment"])
+        self.assertEqual(self.boot["sims"], [])
+        self.assertEqual(self.boot["notifs"], [])
 
     def test_rank_stays_inside_candidates(self):
         picked = rank_candidates(
@@ -123,7 +128,17 @@ class AnalystTest(unittest.TestCase):
         self.assertLess(stat["mdd"], 0)
 
     def test_notification_fires_once(self):
-        note = next(item for item in self.world.notifications if item["id"] == "n1")
+        note = self.world._notice(
+            "n1",
+            "600519",
+            "贵州茅台",
+            [{"id": "rsi", "n": 6, "op": "<", "value": 30}],
+            "启用",
+            "自定义",
+        )
+        self.world.notifications = [note]
+        self.world.inbox = []
+        self.world._replay_notifications()
         self.assertEqual(note["st"], "已触发")
         self.assertIsNotNone(note["snapshot"])
         before = len(self.world.inbox)
@@ -131,8 +146,10 @@ class AnalystTest(unittest.TestCase):
         self.assertEqual(len(self.world.inbox), before)
         self.world.set_notify_status("n1", "rearm")
         self.assertEqual(note["st"], "已重新武装")
+        expired = self.world._notice("n-expired", "601318", "中国平安", [{"id": "rsi", "n": 12, "op": "<", "value": 35}], "失效", "自定义")
+        self.world.notifications.append(expired)
         with self.assertRaises(ValueError):
-            self.world.set_notify_status("n5", "rearm")
+            self.world.set_notify_status("n-expired", "rearm")
 
     def test_limit_up_rejects_and_fees_reduce_cash(self):
         dates = ["2024-01-02", "2024-01-03", "2024-01-04"]
@@ -211,6 +228,11 @@ class AnalystTest(unittest.TestCase):
         self.assertIn("110022", self.world.series)
 
     def test_sim_detail_lists_every_trade_and_assets(self):
+        if not any(row.get("trade_n", 0) > 0 for row in self.world.snapshot()["sims"]):
+            dates = self.world._dates("A")
+            self.world.sims.append(self.world._make_sim(
+                "sim-detail", "明细试跑", "v3", 1_000_000, "A", dates[-80], dates[-1], "运行中", "全市场样本"
+            ))
         card = next(row for row in self.world.snapshot()["sims"] if row.get("trade_n", 0) > 0)
         self.assertGreaterEqual(card["trade_n"], 1)
         self.assertEqual(len([row for row in card["orders"] if row["st"] == "已成交"]), card["trade_n"])
@@ -246,6 +268,34 @@ class AnalystTest(unittest.TestCase):
         with self.assertRaises(ValueError) as caught:
             compile_model({"entry": [{"id": "exec", "source": "os.system('ls')"}]})
         self.assertIn("不执行代码", str(caught.exception))
+
+    def test_restore_drops_seeded_demo_sims_and_notes(self):
+        again = World(datetime(2026, 12, 15, 12, 39, tzinfo=ZoneInfo("Asia/Shanghai")))
+        user_note = again.add_notification("600519")
+        again.restore_state({
+            "watch": again.watch,
+            "notifications": [
+                {
+                    "id": "n1",
+                    "code": "600519",
+                    "cond": "RSI(6) < 30",
+                    "src": "策略 v3",
+                    "obj": "600519 贵州茅台",
+                    "entry": [{"id": "rsi", "n": 6, "op": "<", "value": 30}],
+                    "st": "启用",
+                },
+                user_note,
+            ],
+            "inbox": [{"id": "in-n1-2026-12-14", "title": "demo", "detail": "", "time": "", "tag": "已触发", "read": False}],
+            "sims": [
+                {"id": "sim-01", "name": "金叉超卖 · 全A", "version": "v3", "market": "A", "initial": 1000000, "status": "运行中", "scope": "全市场样本"},
+                {"id": "sim-01", "name": "新建模拟盘", "version": "v3", "market": "A", "initial": 1000000, "status": "运行中", "scope": "自选股", "start": again._dates("A")[-40], "end": again._dates("A")[-1]},
+            ],
+        })
+        self.assertEqual([note["id"] for note in again.notifications], [user_note["id"]])
+        self.assertEqual(again.notifications[0]["cond"], user_note["cond"])
+        self.assertEqual([sim["name"] for sim in again.sims], ["新建模拟盘"])
+        self.assertFalse(any(str(item.get("id") or "").startswith("in-n1-") for item in again.inbox))
 
     def test_watch_survives_a_new_world(self):
         self.world.add_watch("600900", "持久化")
@@ -459,7 +509,7 @@ class ApiTest(unittest.TestCase):
         self.assertFalse(any(row["c"] == "600900" for row in removed.json()["watch"]))
         created = self.client.post("/api/notify", json={"code": "600519"})
         self.assertEqual(created.status_code, 200)
-        self.assertTrue(any("600519" in item["obj"] and item["id"] != "n1" for item in created.json()["notifs"]))
+        self.assertTrue(any("600519" in item["obj"] for item in created.json()["notifs"]))
         raw = self.client.get("/api/quote/000858", params={"adjust": "raw"})
         qfq = self.client.get("/api/quote/000858", params={"adjust": "qfq"})
         self.assertEqual(raw.status_code, 200)

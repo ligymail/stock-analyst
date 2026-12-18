@@ -8,6 +8,7 @@ import json
 import os
 import threading
 import time
+from dataclasses import replace
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -32,6 +33,32 @@ from backend.universe import SYMBOLS, BarSeries, build_universe, last_signal_ok
 PROMPT_VERSION = "v1.3"
 SOURCE = "本地研究样本"
 QUOTE_BARS = 240
+DEMO_SIMS = {
+    ("sim-01", "金叉超卖 · 全A"),
+    ("sim-02", "放量突破 · 样本"),
+    ("sim-03", "双均线对照"),
+    ("sim-04", "试跑 · 空仓验证"),
+}
+DEMO_NOTES = {
+    ("n1", "600519", "RSI(6) < 30", "策略 v3"),
+    ("n2", "300750", "量比 > 2 且 收盘 > MA20", "自定义"),
+    ("n3", "000858", "情绪分 > 80", "筛选器"),
+    ("n4", "688111", "收盘 > MA20", "策略 v2"),
+    ("n5", "601318", "RSI(12) < 35", "策略 v2"),
+}
+
+
+def _demo_sim(spec: dict) -> bool:
+    return (str(spec.get("id") or ""), str(spec.get("name") or "")) in DEMO_SIMS
+
+
+def _demo_note(note: dict) -> bool:
+    return (
+        str(note.get("id") or ""),
+        str(note.get("code") or ""),
+        str(note.get("cond") or ""),
+        str(note.get("src") or ""),
+    ) in DEMO_NOTES
 
 
 def _merge_series(dst: dict, src: dict) -> int:
@@ -185,7 +212,13 @@ class World:
         else:
             self.series = dict(build_universe(end))
             self.source = SOURCE
-        self.symbols = {s.code: s for s in SYMBOLS}
+        for series in self.series.values():
+            if series.symbol.sentiment is not None:
+                series.symbol = replace(series.symbol, sentiment=None)
+        self.symbols = {
+            s.code: replace(s, sentiment=None) if s.sentiment is not None else s
+            for s in SYMBOLS
+        }
         self._rebuild_frames()
         if self.source == SOURCE:
             for series in self.series.values():
@@ -202,7 +235,7 @@ class World:
         self.portfolio_fills: list[dict] = []
         self.portfolio_marks: dict[str, float] = {}
         self.inbox: list[dict] = []
-        self.notifications = self._seed_notifications()
+        self.notifications = []
         self._replay_notifications()
         self.reports: dict[str, dict] = {}
         self.report_pack: dict[str, dict] = {}
@@ -211,7 +244,7 @@ class World:
         for market in MARKETS:
             self._ensure_report(market, diagnostics=(market == "A"))
         self.boot_ms = int((time.perf_counter() - started) * 1000)
-        self.sims = self._seed_sims()
+        self.sims = []
         self.filters = self._seed_filters()
         self.screen_runs: dict[str, dict] = {}
         self.refresh_screens()
@@ -373,24 +406,10 @@ class World:
                 "entry": [
                     {"id": "vr", "n": 5, "op": ">", "value": 2},
                     {"id": "above_ma", "n": 20},
-                    {"id": "sentiment", "op": ">", "value": 60},
                 ],
                 "scope": "全市场",
                 "markets": ["A"],
                 "sched": "每日收盘后",
-                "src": "自定义",
-                "version": None,
-            },
-            {
-                "id": "f3",
-                "name": "情绪转正 + 技术多头",
-                "entry": [
-                    {"id": "sentiment", "op": ">", "value": 55},
-                    {"id": "ma_up", "n": 20},
-                ],
-                "scope": "自选股",
-                "markets": ["A", "HK", "US", "F"],
-                "sched": "每周一",
                 "src": "自定义",
                 "version": None,
             },
@@ -430,17 +449,6 @@ class World:
         ordered = sorted(rows, key=lambda row: (-(by_code.get(row["code"], {}).get("score") or 0), row["code"]))
         elapsed = int((time.perf_counter() - started) * 1000)
         return {"rows": ordered, "ranked": by_code, "elapsed_ms": max(elapsed, 1), "at": self.now.strftime("%Y-%m-%d %H:%M")}
-
-    def _seed_notifications(self) -> list[dict]:
-        v3 = self.version("v3")
-        v2 = self.version("v2")
-        return [
-            self._notice("n1", "600519", "贵州茅台", [{"id": "rsi", "n": 6, "op": "<", "value": 30}], "启用", f"策略 {v3['version']}"),
-            self._notice("n2", "300750", "宁德时代", [{"id": "vr", "n": 5, "op": ">", "value": 2}, {"id": "above_ma", "n": 20}], "启用", "自定义"),
-            self._notice("n3", "000858", "五粮液", [{"id": "sentiment", "op": ">", "value": 80}], "启用", "筛选器"),
-            self._notice("n4", "688111", "金山办公", [{"id": "above_ma", "n": 20}], "暂停", f"策略 {v2['version']}"),
-            self._notice("n5", "601318", "中国平安", [{"id": "rsi", "n": 12, "op": "<", "value": 35}], "失效", f"策略 {v2['version']}", why="标的条件来源已归档，停止检查"),
-        ]
 
     def _notice(self, nid, code, name, entry, status, source, why=""):
         return {
@@ -550,33 +558,6 @@ class World:
             elif cond["id"] == "cross":
                 bits.append("未上穿")
         return " · ".join(bits) if bits else "未满足"
-
-    def _seed_sims(self) -> list[dict]:
-        dates = self._dates("A")
-        if len(dates) < 90:
-            return []
-        start = dates[-80]
-        end = dates[-1]
-        paused_end = dates[-8]
-        return [
-            self._make_sim("sim-01", "金叉超卖 · 全A", "v3", 1_000_000, "A", start, end, "运行中", "全市场样本"),
-            self._make_sim("sim-02", "放量突破 · 样本", "v2", 300_000, "A", start, end, "运行中", "全市场样本"),
-            self._make_sim("sim-03", "双均线对照", "v1", 500_000, "A", start, paused_end, "已暂停", "全市场样本"),
-            {
-                "id": "sim-04",
-                "name": "试跑 · 空仓验证",
-                "version": "v3",
-                "market": "A",
-                "initial": 100_000,
-                "cash": 100_000,
-                "status": "已停止",
-                "scope": "全市场样本",
-                "start": end,
-                "end": end,
-                "stat": None,
-                "alerts": [],
-            },
-        ]
 
     def _make_sim(self, sid, name, version, initial, market, start, end, status, scope, costs: dict | None = None) -> dict:
         strategy = dict(self.version(version))
@@ -811,7 +792,7 @@ class World:
             "picked": len(rows),
             "hit": hit,
             "pool": pool,
-            "pool_label": f"研究样本 {pool} 只",
+            "pool_label": f"{pool} 只",
             "sentiment_pos": None if pos is None else round(pos, 1),
             "elapsed_ms": run["elapsed_ms"],
             "rows": rows,
@@ -875,13 +856,8 @@ class World:
                 })
             out[code] = {
                 "bars": bars,
-                "news": self._news(symbol, frame.dates[-1]),
-                "sentiment": None if symbol.sentiment is None else {
-                    "score": symbol.sentiment,
-                    "pos": 3 if symbol.sentiment > 20 else (1 if symbol.sentiment > 0 else 0),
-                    "neu": 1 if symbol.sentiment is not None else 0,
-                    "neg": 1 if symbol.sentiment < 0 else 0,
-                },
+                "news": [],
+                "sentiment": None,
                 "ind": {
                     "rsi6": _num(frame.rsi[6][-1]),
                     "rsi14": _num(frame.rsi[14][-1]),
@@ -895,14 +871,7 @@ class World:
         return out
 
     def _news(self, symbol, as_of: str) -> list[dict]:
-        if symbol.market != "A" or symbol.sentiment is None:
-            return []
-        titles = [
-            (f"{symbol.name}回购进展公告", "交易所公告"),
-            (f"{symbol.name}渠道与动销更新", "财联社"),
-            (f"{symbol.name}近 5 日资金流向", "证券时报"),
-        ]
-        return [{"s": src, "t": title, "time": as_of[5:] + " 18:00", "k": "a"} for title, src in titles]
+        return []
 
     def _market_labels(self, markets: list[str] | None) -> str:
         order = [m for m in MARKETS if m in (markets or MARKETS)]
@@ -956,11 +925,11 @@ class World:
         for i, item in enumerate(self.versions):
             rows.append({
                 "v": item["version"],
-                "t": "2026-12-14 18:20" if item["version"] == "v3" else ("2026-12-08 11:02" if item["version"] == "v2" else "2026-12-01 20:41"),
+                "t": "内置",
                 "d": item["note"],
                 "h": item["hash"],
                 "cur": i == 0,
-                "res": 1,
+                "res": 0,
             })
         for item in self.models:
             rows.append({
@@ -1189,15 +1158,28 @@ class World:
         }
 
     def restore_state(self, state: dict) -> None:
+        self.notifications = []
+        self.inbox = []
+        self.sims = []
         watch = state.get("watch")
         if isinstance(watch, dict):
             self.watch = {code: meta for code, meta in watch.items() if code in self.symbols}
         notes = state.get("notifications")
-        if isinstance(notes, list) and notes:
-            self.notifications = notes
+        if isinstance(notes, list):
+            kept = [note for note in notes if isinstance(note, dict) and not _demo_note(note)]
+            self.notifications = kept
+            removed = {str(note.get("id")) for note in notes if isinstance(note, dict) and _demo_note(note)}
+        else:
+            removed = set()
         inbox = state.get("inbox")
         if isinstance(inbox, list):
-            self.inbox = inbox
+            self.inbox = [
+                item for item in inbox
+                if not (
+                    isinstance(item, dict)
+                    and any(str(item.get("id") or "").startswith(f"in-{nid}-") for nid in removed)
+                )
+            ]
         from backend.modelfile import compile_model
 
         loaded = []
@@ -1213,9 +1195,11 @@ class World:
             loaded.append(compiled)
         self.models = loaded
         specs = state.get("sims")
-        if isinstance(specs, list) and specs:
+        if isinstance(specs, list):
             rebuilt = []
             for spec in specs:
+                if not isinstance(spec, dict) or _demo_sim(spec):
+                    continue
                 if spec.get("market") not in MARKETS:
                     continue
                 try:
@@ -1237,8 +1221,7 @@ class World:
                 if spec.get("last_run"):
                     sim["last_run"] = str(spec["last_run"])[:32]
                 rebuilt.append(sim)
-            if rebuilt:
-                self.sims = rebuilt
+            self.sims = rebuilt
         fills = []
         for item in state.get("portfolio_fills") or []:
             if not isinstance(item, dict):
@@ -1341,10 +1324,7 @@ class World:
             bits.append(f"MA5={ind['ma5']:.2f}，MA20={ind['ma20']:.2f}")
         if ind["dif"] is not None and ind["dea"] is not None:
             bits.append(f"DIF={ind['dif']:.2f}，DEA={ind['dea']:.2f}")
-        if symbol.market != "A" or symbol.sentiment is None:
-            sent = "舆情未接入或暂无舆情，情绪分显示 —，不用 0 代替，也不借用其他市场的新闻。"
-        else:
-            sent = f"情绪分 {symbol.sentiment:.0f}，原文见右侧列表。"
+        sent = "舆情未接入或暂无舆情，情绪分显示 —，不用 0 代替，也不借用其他市场的新闻。"
         text = f"截至 {frame.dates[-1]}，{symbol.name}（{code}）" + "，".join(bits) + "。" + sent
         return {
             "text": text,

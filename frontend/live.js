@@ -249,7 +249,8 @@ function bootAnalyst() {
   srcBar = function (date, src, extra) {
     if (window.LIVE_ON) {
       var h = HEALTH && HEALTH[mkt];
-      return prevSrc(h && h.date ? h.date : date, window.DATA_TAG || "真实行情", extra);
+      var shown = date && String(date).indexOf("~") >= 0 ? date : (h && h.date ? h.date : date);
+      return prevSrc(shown, window.DATA_TAG || "真实行情", extra);
     }
     return prevSrc(date, src, extra);
   };
