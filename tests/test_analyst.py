@@ -604,6 +604,68 @@ class ApiTest(unittest.TestCase):
         raw = series.adjusted("raw")
         self.assertEqual(raw[0][-1], 1335.0)
 
+    def test_symbol_search_parses_all_markets(self):
+        from backend.symbol_search import parse_hint
+
+        text = (
+            'v_hint="sh~600519~\\u8d35\\u5dde\\u8305\\u53f0~gzmt~GP-A'
+            "^hk~00700~\\u817e\\u8baf\\u63a7\\u80a1~txkg~GP"
+            "^us~aapl.oq~\\u82f9\\u679c~pg~GP"
+            "^us~brk.b.n~\\u4f2f\\u514b\\u5e0c\\u5c14b~bkxeb~GP"
+            "^sh~510300~\\u6caa\\u6df1300ETF~hs300~ETF"
+            '^jj~006437~\\u6d66\\u94f6\\u4e2d\\u77ed\\u503aC~pyzdzc~KJ";'
+        )
+        hits = parse_hint(text)
+        got = {(row["m"], row["c"]) for row in hits}
+        self.assertIn(("A", "600519"), got)
+        self.assertIn(("HK", "00700"), got)
+        self.assertIn(("US", "AAPL"), got)
+        self.assertIn(("US", "BRK.B"), got)
+        self.assertIn(("F", "510300"), got)
+        self.assertIn(("F", "006437"), got)
+
+    def test_portfolio_auto_fee_and_partial_sell(self):
+        from backend.markets import trade_cost
+
+        bought = self.client.post(
+            "/api/portfolio/fill",
+            json={
+                "side": "buy",
+                "code": "000858",
+                "name": "五粮液",
+                "market": "A",
+                "date": "2026-06-03",
+                "price": 100,
+                "qty": 200,
+                "auto_fee": True,
+            },
+        )
+        self.assertEqual(bought.status_code, 200, bought.text)
+        buy_fee = trade_cost("A", 100 * 200, "buy")
+        fills = bought.json()["portfolio"]["fills"]
+        buy_row = next(row for row in fills if row["code"] == "000858" and row["side"] == "buy")
+        self.assertAlmostEqual(buy_row["fee"], buy_fee)
+        sold = self.client.post(
+            "/api/portfolio/fill",
+            json={
+                "side": "sell",
+                "code": "000858",
+                "market": "A",
+                "date": "2026-06-10",
+                "price": 110,
+                "qty": 50,
+                "auto_fee": True,
+            },
+        )
+        self.assertEqual(sold.status_code, 200, sold.text)
+        pos = next(row for row in sold.json()["portfolio"]["positions"] if row["c"] == "000858")
+        self.assertAlmostEqual(pos["qty"], 150)
+        sell_row = next(row for row in sold.json()["portfolio"]["fills"] if row["code"] == "000858" and row["side"] == "sell")
+        self.assertAlmostEqual(sell_row["fee"], trade_cost("A", 110 * 50, "sell"))
+        fee = self.client.get("/api/portfolio/fee", params={"market": "A", "side": "sell", "price": 110, "qty": 50})
+        self.assertEqual(fee.status_code, 200)
+        self.assertAlmostEqual(fee.json()["fee"], trade_cost("A", 110 * 50, "sell"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,7 +16,8 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from backend.auth import COOKIE, SESSION_SECONDS, authenticate, close_session, open_session, register_user, user_from_token
-from backend.markets import MARKETS, cost_params
+from backend.markets import MARKETS, cost_params, trade_cost
+from backend.symbol_search import QUOTE_KEY, last_quote, search_symbols
 from backend.service import World, _demo_note, _demo_sim
 from backend.store import has_user_state, list_user_ids, load_state, load_user_state, save_user_state
 
@@ -240,7 +241,8 @@ class PortfolioFillIn(BaseModel):
     date: str
     price: float
     qty: float
-    fee: float = 0.0
+    fee: float | None = None
+    auto_fee: bool = False
     note: str = ""
 
 
@@ -580,6 +582,62 @@ def report(market: str = "A", version: str = "v3"):
     except KeyError:
         raise HTTPException(status_code=400, detail="没有这个模型") from None
     return world().report_view(market, version)
+
+
+@api.get("/api/symbols/search")
+def symbol_search(q: str = ""):
+    return {"q": q, "hits": search_symbols(q)}
+
+
+@api.get("/api/symbols/last")
+def symbol_last(code: str, market: str = "A", quote: str = ""):
+    code = _code(code)
+    market = (market or "A").strip().upper()
+    if market not in MARKETS:
+        raise HTTPException(status_code=400, detail="市场不正确")
+    quote = (quote or "").strip()
+    if quote and not QUOTE_KEY.match(quote):
+        raise HTTPException(status_code=400, detail="行情代码不正确")
+    try:
+        return last_quote(code, market, quote)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail="最新价暂时取不到") from exc
+
+
+def _fee_text(market: str, side: str) -> str:
+    rule = MARKETS[market]
+    commission = f"佣金万{rule.commission * 10000:g}，最低 {rule.min_commission:g} 元"
+    stamp = rule.stamp_buy if side == "buy" else rule.stamp_sell
+    if stamp:
+        return commission + f"，印花税 {stamp * 100:g}%"
+    return commission + "，无印花税"
+
+
+@api.get("/api/portfolio/fee")
+def portfolio_fee(market: str = "A", side: str = "buy", price: float = 0, qty: float = 0):
+    market = (market or "A").strip().upper()
+    side = (side or "buy").strip().lower()
+    if market not in MARKETS:
+        raise HTTPException(status_code=400, detail="市场不正确")
+    if side not in ("buy", "sell"):
+        raise HTTPException(status_code=400, detail="方向只能是买入或卖出")
+    if price <= 0 or qty <= 0:
+        return {"fee": 0.0, "market": market, "side": side}
+    try:
+        fee = trade_cost(market, float(price) * float(qty), side)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    rule = MARKETS[market]
+    return {
+        "fee": fee,
+        "market": market,
+        "side": side,
+        "text": _fee_text(market, side),
+        "commission": rule.commission,
+        "min_commission": rule.min_commission,
+    }
 
 
 @api.get("/api/quote/{code}")

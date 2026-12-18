@@ -238,6 +238,16 @@ table.tb td.reason-cell{white-space:normal;height:auto;min-width:240px;max-width
 .sheet .acts{display:flex;gap:8px;margin-top:12px}
 .sheet .acts .btn{flex:1;min-height:38px;justify-content:center}
 .sheet .err{font-size:12px;color:var(--up);margin-top:8px;min-height:16px}
+.sheet.wide{width:min(520px,100%)}
+.sheet .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.sheet .hits{border:1px solid var(--line);border-radius:8px;max-height:168px;overflow:auto;margin:0 0 10px;background:#fff}
+.sheet .hits button{display:flex;width:100%;gap:8px;align-items:center;border:0;border-bottom:1px solid var(--line-2);background:#fff;padding:8px 10px;text-align:left;cursor:pointer;font-family:var(--sans)}
+.sheet .hits button:last-child{border-bottom:0}
+.sheet .hits button:hover,.sheet .hits button.on{background:#fbf6f4}
+.sheet .hits .nm{font-size:13px;color:var(--ink)}
+.sheet .hits .cd{font-family:var(--mono);font-size:11.5px;color:var(--muted)}
+.sheet .fee{font-size:12px;color:var(--body);background:#fbfaf7;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:8px;line-height:1.45}
+.sheet select{width:100%;height:34px;border:1px solid var(--line);border-radius:8px;padding:0 8px;font-family:var(--sans);font-size:13px;background:#fbfaf7}
 @media (min-width:720px){
   .sheetmask{place-items:center}
   .sheet{border-radius:12px}
@@ -1674,9 +1684,9 @@ function viewNotify(){
 
 /* ================= page: 我的投资 ================= */
 var PORTFOLIO={summary:{cash:0,market_value:0,cost:0,unrealized:0,realized:0,equity:0,pnl:0,position_n:0,fill_n:0},positions:[],fills:[],curve:{dates:[],equity:[],market_value:[],cash:[]},as_of:null};
-var portSide='buy';
 var portErr='';
-var portDraft={market:'A',date:''};
+var portDlg=null;
+var portSearchTimer=null;
 function portMoney(v){
   var n=Number(v||0);
   var s=n<0?'-':'';
@@ -1713,33 +1723,11 @@ function viewPortfolio(){
   var positions=PORTFOLIO.positions||[];
   var fills=PORTFOLIO.fills||[];
   var today=(window.HEALTH&&HEALTH.A&&HEALTH.A.date)||'';
-  if(!portDraft.date) portDraft.date=today;
-  var mk=portDraft.market||'A';
   var stats='<div class="stats" style="grid-template-columns:repeat(3,1fr)">'+
     '<div class="stat"><div class="l">总权益</div><div class="v num">'+(portMoney(S.equity))+'</div><div class="s">现金 + 持仓市值</div></div>'+
     '<div class="stat"><div class="l">持仓市值</div><div class="v num">'+portMoney(S.market_value)+'</div><div class="s">成本 '+portMoney(S.cost)+'</div></div>'+
     '<div class="stat"><div class="l">累计盈亏</div><div class="v">'+portPnl(S.pnl)+'</div><div class="s">浮动 '+portMoney(S.unrealized)+' · 已实现 '+portMoney(S.realized)+'</div></div>'+
     '</div>';
-  var form='<div class="card"><div class="chead"><span class="t">登记买卖</span><span class="s">股票 / 基金等均可；样本外标的请手填名称与现价</span></div>'+
-    '<div class="pill" style="margin:0 12px 10px">'+
-      '<button type="button" data-port-side="buy" class="'+(portSide==='buy'?'on':'')+'">买入</button>'+
-      '<button type="button" data-port-side="sell" class="'+(portSide==='sell'?'on':'')+'">卖出</button></div>'+
-    (portErr?'<div class="autherr" style="margin:0 12px 8px;display:block">'+escAttr(portErr)+'</div>':'')+
-    '<div class="form" style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:0 12px 12px">'+
-      '<div class="f"><label>代码</label><input id="portCode" maxlength="12" placeholder="600519 / 510300" /></div>'+
-      '<div class="f"><label>名称</label><input id="portName" maxlength="40" placeholder="可选，样本内自动带出" /></div>'+
-      '<div class="f"><label>市场</label><select id="portMarket">'+
-        [{id:'A',label:'A 股'},{id:'HK',label:'港股'},{id:'US',label:'美股'},{id:'F',label:'基金'}].map(function(o){
-          return '<option value="'+o.id+'"'+(mk===o.id?' selected':'')+'>'+o.label+'</option>';
-        }).join('')+'</select></div>'+
-      '<div class="f"><label>日期</label><input id="portDate" type="date" max="'+today+'" value="'+escAttr(portDraft.date||today)+'" /></div>'+
-      '<div class="f"><label>价格</label><input id="portPrice" type="number" min="0" step="0.001" placeholder="成交价 / 净值" /></div>'+
-      '<div class="f"><label>数量</label><input id="portQty" type="number" min="0" step="1" placeholder="股 / 份" /></div>'+
-      '<div class="f"><label>手续费</label><input id="portFee" type="number" min="0" step="0.01" value="0" /></div>'+
-      '<div class="f" style="grid-column:span 2"><label>备注</label><input id="portNote" maxlength="80" placeholder="可选" /></div></div>'+
-    '<div style="padding:0 12px 14px;display:flex;gap:8px;align-items:center">'+
-      '<button class="btn pri" data-port-submit="1">'+(portSide==='buy'?'登记买入':'登记卖出')+'</button>'+
-      '<span class="mini">卖出按 FIFO 扣减成本；总权益从 0 起算即累计盈亏 · 日期不可晚于今天</span></div></div>';
   var posTb='<div class="card"><div class="chead"><span class="t">当前持仓</span><span class="s">'+positions.length+' 只</span></div>'+
     '<div class="tbwrap"><table class="tb"><thead><tr><th style="width:56px">市场</th><th style="width:74px">代码</th><th style="width:120px">名称</th>'+
     '<th class="r">数量</th><th class="r">成本价</th><th class="r">现价</th><th class="r">市值</th><th class="r">浮动盈亏</th><th class="r">收益率</th><th></th></tr></thead><tbody>'+
@@ -1751,7 +1739,7 @@ function viewPortfolio(){
         '<td class="r num">'+portMoney(p.mv)+'</td>'+
         '<td class="r">'+portPnl(p.upnl)+'</td>'+
         '<td class="r">'+portPct(p.upnl_pct)+'</td>'+
-        '<td><button class="btn sm" data-port-mark="'+escAttr(p.c)+'">改现价</button></td></tr>';
+        '<td><button class="btn sm" data-port-sell="'+escAttr(p.c)+'">卖出</button> <button class="btn sm" data-port-mark="'+escAttr(p.c)+'">改现价</button></td></tr>';
     }).join(''):'<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:16px 0;font-size:12px">暂无持仓，先登记一笔买入</td></tr>')+
     '</tbody></table></div></div>';
   var fillTb='<div class="card"><div class="chead"><span class="t">成交记录</span><span class="s">'+fills.length+' 笔</span></div>'+
@@ -1767,13 +1755,112 @@ function viewPortfolio(){
     }).join(''):'<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:16px 0;font-size:12px">还没有成交记录</td></tr>')+
     '</tbody></table></div></div>';
   return '<div class="phead"><div><div class="h">我的投资</div></div><div class="s">登记真实买卖 · 自动算持仓、盈亏与权益曲线</div>'+
-    '<div class="acts"><span class="chip ghost">'+ico('doc',12)+' '+(PORTFOLIO.as_of||today)+'</span></div></div>'+
+    '<div class="acts">'+
+      '<button class="btn pri" type="button" data-port-open="buy">买入</button>'+
+      '<button class="btn" type="button" data-port-open="sell"'+(positions.length?'':' disabled')+'>卖出</button>'+
+      '<span class="chip ghost">'+ico('doc',12)+' '+(PORTFOLIO.as_of||today)+'</span></div></div>'+
+    (portErr?'<div class="autherr" style="display:block;margin:0 0 10px">'+escAttr(portErr)+'</div>':'')+
     stats+
     '<div class="card" style="margin:12px 0"><div class="chead"><span class="t">权益曲线</span><span class="s">现金 + 持仓市值（盯市）</span></div>'+
     '<div id="porteq" class="chartbox" style="height:220px;padding:8px 10px 12px"></div></div>'+
-    form+
-    '<div style="height:12px"></div>'+posTb+
-    '<div style="height:12px"></div>'+fillTb;
+    posTb+
+    '<div style="height:12px"></div>'+fillTb+
+    portDialogHTML();
+}
+function portToday(){
+  return (window.HEALTH&&HEALTH.A&&HEALTH.A.date)||'';
+}
+function portDialogHTML(){
+  if(!portDlg) return '';
+  var today=portToday();
+  var err=portDlg.err?'<div class="err">'+escAttr(portDlg.err)+'</div>':'<div class="err"></div>';
+  if(portDlg.side==='sell'){
+    var positions=PORTFOLIO.positions||[];
+    var opts=positions.map(function(p){
+      return '<option value="'+escAttr(p.c)+'"'+(portDlg.code===p.c?' selected':'')+'>'+escAttr(p.c)+' '+escAttr(p.n)+' · 持有 '+Number(p.qty).toLocaleString('zh-CN')+'</option>';
+    }).join('');
+    var held=portDlg.held||0;
+    return '<div class="sheetmask" data-port-mask="1"><div class="sheet wide" role="dialog" aria-modal="true" aria-labelledby="portDlgTitle">'+
+      '<div class="ttl" id="portDlgTitle">卖出</div>'+
+      '<p class="sub">从当前持仓里选择一只，数量可以少于持仓，做部分卖出。</p>'+
+      '<div class="glab">持仓</div>'+
+      '<select id="portSellCode">'+opts+'</select>'+
+      '<div class="grid2" style="margin-top:8px">'+
+        '<div><div class="glab">日期</div><input id="portDate" type="date" max="'+escAttr(today)+'" value="'+escAttr(portDlg.date||today)+'" /></div>'+
+        '<div><div class="glab">价格</div><input id="portPrice" type="number" min="0" step="0.001" value="'+escAttr(portDlg.price||'')+'" /></div>'+
+        '<div><div class="glab">数量</div><input id="portQty" type="number" min="0" step="1" max="'+escAttr(held)+'" value="'+escAttr(portDlg.qty||'')+'" /></div>'+
+        '<div><div class="glab">可卖</div><input value="'+escAttr(held)+'" disabled /></div>'+
+      '</div>'+
+      '<div style="margin-top:8px"><button class="btn sm" type="button" data-port-sell-all="1">全部卖出</button></div>'+
+      '<div class="fee" id="portFeeBox">'+escAttr(portDlg.feeText||'手续费按市场通行规则自动计算')+'</div>'+
+      err+
+      '<div class="acts"><button class="btn" type="button" data-port-cancel="1">取消</button>'+
+      '<button class="btn pri" type="button" data-port-submit="1">确认卖出</button></div></div></div>';
+  }
+  var hits=(portDlg.hits||[]).map(function(h,i){
+    return '<button type="button" data-port-hit="'+i+'"><span class="nm">'+escAttr(h.n)+'</span><span class="cd">'+escAttr(h.c)+' · '+escAttr(h.ml||h.m)+'</span></button>';
+  }).join('');
+  var picked=portDlg.code?('<p class="sub">已选 <b style="color:var(--ink)">'+escAttr(portDlg.code)+'</b> · '+escAttr(portDlg.name)+' · '+escAttr(portDlg.ml||portDlg.market)+'</p>'):'<p class="sub">搜索代码或名称，可匹配 A 股、港股、美股和基金。</p>';
+  return '<div class="sheetmask" data-port-mask="1"><div class="sheet wide" role="dialog" aria-modal="true" aria-labelledby="portDlgTitle">'+
+    '<div class="ttl" id="portDlgTitle">买入</div>'+picked+
+    '<div class="glab">搜索</div>'+
+    '<input id="portSearch" maxlength="40" placeholder="如 600519 / 腾讯 / AAPL / 沪深300ETF" value="'+escAttr(portDlg.query||'')+'" autocomplete="off" />'+
+    '<div class="hits" id="portHits">'+(hits||'<div class="mini" style="padding:10px">输入代码或名称后显示匹配结果</div>')+'</div>'+
+    '<div class="grid2">'+
+      '<div><div class="glab">日期</div><input id="portDate" type="date" max="'+escAttr(today)+'" value="'+escAttr(portDlg.date||today)+'" /></div>'+
+      '<div><div class="glab">价格</div><input id="portPrice" type="number" min="0" step="0.001" value="'+escAttr(portDlg.price||'')+'" placeholder="成交价" /></div>'+
+      '<div><div class="glab">数量</div><input id="portQty" type="number" min="0" step="1" value="'+escAttr(portDlg.qty||'')+'" placeholder="股 / 份" /></div>'+
+      '<div><div class="glab">市场</div><input value="'+escAttr(portDlg.ml||'')+'" disabled /></div>'+
+    '</div>'+
+    '<div class="fee" id="portFeeBox">'+escAttr(portDlg.feeText||'选中标的并填写价格、数量后，手续费自动计算')+'</div>'+
+    err+
+    '<div class="acts"><button class="btn" type="button" data-port-cancel="1">取消</button>'+
+    '<button class="btn pri" type="button" data-port-submit="1">确认买入</button></div></div></div>';
+}
+function openPortBuy(){
+  portErr='';
+  portDlg={side:'buy',query:'',hits:[],code:'',name:'',market:'',ml:'',quote:'',date:portToday(),price:'',qty:'',feeText:'',err:''};
+  render();
+}
+function openPortSell(code){
+  var positions=PORTFOLIO.positions||[];
+  if(!positions.length){ portErr='当前没有持仓，不能卖出'; render(); return; }
+  var hit=positions[0];
+  if(code){
+    for(var i=0;i<positions.length;i++){ if(positions[i].c===code){ hit=positions[i]; break; } }
+  }
+  portErr='';
+  portDlg={side:'sell',code:hit.c,name:hit.n,market:hit.m,ml:hit.m,held:hit.qty,date:portToday(),price:hit.mark,qty:hit.qty,feeText:'',err:''};
+  render();
+  refreshPortFee();
+}
+function closePortDlg(){
+  portDlg=null;
+  render();
+}
+function refreshPortFee(){
+  if(!portDlg) return;
+  var priceEl=document.getElementById('portPrice');
+  var qtyEl=document.getElementById('portQty');
+  var price=priceEl?Number(priceEl.value):Number(portDlg.price);
+  var qty=qtyEl?Number(qtyEl.value):Number(portDlg.qty);
+  var box=document.getElementById('portFeeBox');
+  if(!(price>0) || !(qty>0) || !portDlg.market){
+    if(box) box.textContent='填写价格和数量后，手续费按市场通行规则自动计算';
+    return;
+  }
+  fetch('/api/portfolio/fee?market='+encodeURIComponent(portDlg.market)+'&side='+encodeURIComponent(portDlg.side)+'&price='+encodeURIComponent(price)+'&qty='+encodeURIComponent(qty))
+    .then(function(r){ return r.json().then(function(j){ if(!r.ok) throw new Error((j&&j.detail)||'手续费计算失败'); return j; }); })
+    .then(function(j){
+      portDlg.fee=j.fee;
+      portDlg.feeText='手续费 ¥'+Number(j.fee).toFixed(2)+' · '+(j.text||'按市场通行规则');
+      var live=document.getElementById('portFeeBox');
+      if(live) live.textContent=portDlg.feeText;
+    })
+    .catch(function(){
+      var live=document.getElementById('portFeeBox');
+      if(live) live.textContent='手续费暂时算不出，提交时仍由系统按通行规则计算';
+    });
 }
 /* ================= view map + interactions ================= */
 var VIEW={home:viewHome,quote:viewQuote,watch:viewWatch,portfolio:viewPortfolio,backtest:viewBacktest,sim:viewSim,screen:viewScreen,notify:viewNotify};
@@ -1823,8 +1910,9 @@ function afterRender(p){
   if(p==='portfolio'){
     var pe=document.getElementById('porteq');
     if(pe)portChart(pe);
-    var pc=document.getElementById('portCode');
-    if(pc)pc.focus();
+    var ps=document.getElementById('portSearch');
+    if(ps) ps.focus();
+    else if(portDlg && portDlg.side==='sell') refreshPortFee();
   }
   if(!document.__dgBound){document.__dgBound=true;
   document.addEventListener('click',function(e){
@@ -1872,37 +1960,70 @@ function afterRender(p){
       openWatchPick(wopen.getAttribute('data-watch'));
       return;
     }
-    var pside=e.target.closest('[data-port-side]');
-    if(pside){portSide=pside.getAttribute('data-port-side')||'buy';portErr='';render();return;}
+    var popen=e.target.closest('[data-port-open]');
+    if(popen){
+      if(popen.getAttribute('data-port-open')==='sell') openPortSell();
+      else openPortBuy();
+      return;
+    }
+    var psell=e.target.closest('[data-port-sell]');
+    if(psell){ openPortSell(psell.getAttribute('data-port-sell')); return; }
+    var pmask=e.target.closest('[data-port-mask]');
+    if(pmask && e.target===pmask){ closePortDlg(); return; }
+    if(e.target.closest('[data-port-cancel]')){ closePortDlg(); return; }
+    var phit=e.target.closest('[data-port-hit]');
+    if(phit && portDlg){
+      var hit=(portDlg.hits||[])[Number(phit.getAttribute('data-port-hit'))];
+      if(!hit) return;
+      portDlg.code=hit.c; portDlg.name=hit.n; portDlg.market=hit.m; portDlg.ml=hit.ml||hit.m; portDlg.quote=hit.quote||'';
+      portDlg.query=hit.c;
+      portDlg.hits=[];
+      portDlg.err='';
+      fetch('/api/symbols/last?code='+encodeURIComponent(hit.c)+'&market='+encodeURIComponent(hit.m)+'&quote='+encodeURIComponent(hit.quote||''))
+        .then(function(r){ return r.json().then(function(j){ if(!r.ok) throw new Error((j&&j.detail)||'最新价暂时取不到'); return j; }); })
+        .then(function(j){
+          if(!portDlg) return;
+          portDlg.price=j.price;
+          if(j.name && !portDlg.name) portDlg.name=j.name;
+          render();
+          refreshPortFee();
+        })
+        .catch(function(err){
+          if(!portDlg) return;
+          portDlg.err=(err&&err.message)||'最新价暂时取不到，请手工填写价格';
+          render();
+        });
+      return;
+    }
+    if(e.target.closest('[data-port-sell-all]') && portDlg){
+      var qtyAll=document.getElementById('portQty');
+      if(qtyAll) qtyAll.value=portDlg.held;
+      portDlg.qty=portDlg.held;
+      refreshPortFee();
+      return;
+    }
     var psub=e.target.closest('[data-port-submit]');
-    if(psub){
-      var codeEl=document.getElementById('portCode');
-      var nameEl=document.getElementById('portName');
-      var mktEl=document.getElementById('portMarket');
+    if(psub && portDlg){
       var dateEl=document.getElementById('portDate');
       var priceEl=document.getElementById('portPrice');
       var qtyEl=document.getElementById('portQty');
-      var feeEl=document.getElementById('portFee');
-      var noteEl=document.getElementById('portNote');
-      var code=codeEl?String(codeEl.value||'').trim().toUpperCase():'';
-      var name=nameEl?String(nameEl.value||'').trim():'';
-      var market=mktEl?mktEl.value:'A';
-      if(!name && window.SYMBOLS){
-        (SYMBOLS||[]).forEach(function(s){ if(s.c===code){ name=s.n; market=s.m||market; }});
+      if(!portDlg.code){ portDlg.err='请先搜索并选择标的'; render(); return; }
+      var qty=qtyEl?Number(qtyEl.value):0;
+      if(portDlg.side==='sell' && qty>Number(portDlg.held)+1e-9){
+        portDlg.err='卖出数量不能超过持仓 '+portDlg.held;
+        render();
+        return;
       }
       var body={
-        side:portSide,
-        code:code,
-        name:name,
-        market:market,
+        side:portDlg.side,
+        code:portDlg.code,
+        name:portDlg.name,
+        market:portDlg.market,
         date:dateEl?dateEl.value:'',
         price:priceEl?Number(priceEl.value):0,
-        qty:qtyEl?Number(qtyEl.value):0,
-        fee:feeEl?Number(feeEl.value||0):0,
-        note:noteEl?String(noteEl.value||'').trim():''
+        qty:qty,
+        auto_fee:true
       };
-      portDraft.market=market;
-      portDraft.date=body.date||portDraft.date;
       fetch('/api/portfolio/fill',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
         .then(function(r){
           return r.json().then(function(j){
@@ -1913,12 +2034,13 @@ function afterRender(p){
         })
         .then(function(snap){
           portErr='';
+          portDlg=null;
           if(typeof applyLive==='function') applyLive(snap);
           render();
         })
         .catch(function(err){
-          portErr=(err&&err.message)||'保存失败';
-          render();
+          if(portDlg){ portDlg.err=(err&&err.message)||'保存失败'; render(); }
+          else { portErr=(err&&err.message)||'保存失败'; render(); }
         });
       return;
     }
@@ -2051,7 +2173,68 @@ function afterRender(p){
     var rb=e.target.closest('#runBt');
     if(rb){return;}
   });
+  document.addEventListener('change',function(e){
+    if(!portDlg || !e.target) return;
+    if(e.target.id==='portSellCode'){
+      var code=e.target.value;
+      var positions=PORTFOLIO.positions||[];
+      for(var i=0;i<positions.length;i++){
+        if(positions[i].c!==code) continue;
+        portDlg.code=positions[i].c;
+        portDlg.name=positions[i].n;
+        portDlg.market=positions[i].m;
+        portDlg.held=positions[i].qty;
+        portDlg.price=positions[i].mark;
+        portDlg.qty=positions[i].qty;
+        portDlg.err='';
+        render();
+        return;
+      }
+    }
+    if(e.target.id==='portPrice' || e.target.id==='portQty' || e.target.id==='portDate'){
+      portDlg.price=document.getElementById('portPrice')?document.getElementById('portPrice').value:portDlg.price;
+      portDlg.qty=document.getElementById('portQty')?document.getElementById('portQty').value:portDlg.qty;
+      portDlg.date=document.getElementById('portDate')?document.getElementById('portDate').value:portDlg.date;
+      refreshPortFee();
+    }
+  });
   document.addEventListener('input',function(e){
+    if(portDlg && e.target && (e.target.id==='portPrice' || e.target.id==='portQty')){
+      refreshPortFee();
+      return;
+    }
+    if(portDlg && portDlg.side==='buy' && e.target && e.target.id==='portSearch'){
+      var query=String(e.target.value||'').trim();
+      portDlg.query=query;
+      if(portSearchTimer) clearTimeout(portSearchTimer);
+      portSearchTimer=setTimeout(function(){
+        if(!portDlg || portDlg.side!=='buy') return;
+        var box=document.getElementById('portHits');
+        if(!query){
+          portDlg.hits=[];
+          if(box) box.innerHTML='<div class="mini" style="padding:10px">输入代码或名称后显示匹配结果</div>';
+          return;
+        }
+        if(box) box.innerHTML='<div class="mini" style="padding:10px">正在搜索…</div>';
+        fetch('/api/symbols/search?q='+encodeURIComponent(query))
+          .then(function(r){ return r.json().then(function(j){ if(!r.ok) throw new Error((j&&j.detail)||'搜索失败'); return j; }); })
+          .then(function(j){
+            if(!portDlg || portDlg.query!==query) return;
+            portDlg.hits=j.hits||[];
+            var live=document.getElementById('portHits');
+            if(!live) return;
+            if(!portDlg.hits.length){ live.innerHTML='<div class="mini" style="padding:10px">没有匹配的标的</div>'; return; }
+            live.innerHTML=portDlg.hits.map(function(h,i){
+              return '<button type="button" data-port-hit="'+i+'"><span class="nm">'+escAttr(h.n)+'</span><span class="cd">'+escAttr(h.c)+' · '+escAttr(h.ml||h.m)+'</span></button>';
+            }).join('');
+          })
+          .catch(function(){
+            var live=document.getElementById('portHits');
+            if(live) live.innerHTML='<div class="mini" style="padding:10px">搜索失败，请稍后重试</div>';
+          });
+      }, 220);
+      return;
+    }
     if(!e.target||e.target.id!=='watchPickNew'||!watchPick) return;
     var typed=String(e.target.value||'').trim();
     Array.prototype.forEach.call(document.querySelectorAll('.sheet .glist button'),function(btn){
@@ -2059,6 +2242,7 @@ function afterRender(p){
     });
   });
   document.addEventListener('keydown',function(e){
+    if(e.key==='Escape' && portDlg){ closePortDlg(); return; }
     if(e.key==='Escape' && watchPick){ closeWatchPick(); return; }
     if(e.key!=='Enter') return;
     if(e.target&&e.target.id==='watchGroupInput'){

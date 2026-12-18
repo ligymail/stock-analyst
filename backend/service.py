@@ -23,7 +23,7 @@ from backend.engines import (
     sensitivity,
     walk_forward,
 )
-from backend.markets import MARKETS, cost_params, resolve_trading_day
+from backend.markets import MARKETS, cost_params, resolve_trading_day, trade_cost
 from backend import live_feed
 from backend import portfolio as portfolio_lib
 from backend import tushare_client
@@ -1388,17 +1388,30 @@ class World:
         symbol = self.symbols.get(code)
         payload = dict(raw)
         if symbol is not None:
-            payload.setdefault("name", symbol.name)
-            payload.setdefault("market", symbol.market)
+            if not str(payload.get("name") or "").strip():
+                payload["name"] = symbol.name
+            if not str(payload.get("market") or "").strip():
+                payload["market"] = symbol.market
             if payload.get("price") in (None, "", 0, "0"):
                 series = self.series.get(code)
                 if series and series.raw_close:
                     payload["price"] = series.raw_close[-1]
+        market = str(payload.get("market") or "A").strip().upper() or "A"
+        if market not in MARKETS:
+            raise ValueError("市场只能是 A / HK / US / 基金")
+        payload["market"] = market
+        auto_fee = bool(payload.pop("auto_fee", False)) or payload.get("fee") is None
+        if auto_fee:
+            price = float(payload.get("price") or 0)
+            qty = float(payload.get("qty") or 0)
+            payload["fee"] = trade_cost(market, price * qty, str(payload.get("side") or "buy"))
         fill_id = portfolio_lib.new_fill_id(self.portfolio_fills, self.now)
         fill = portfolio_lib.normalize_fill(payload, fill_id=fill_id)
         trial = self.portfolio_fills + [fill]
         portfolio_lib.positions_from_fills(trial)  # 校验可卖数量等
         self.portfolio_fills = trial
+        if fill["code"] not in self.series:
+            self.portfolio_marks[fill["code"]] = float(fill["price"])
         return fill
 
     def remove_portfolio_fill(self, fill_id: str) -> None:
