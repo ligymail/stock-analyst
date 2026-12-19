@@ -20,60 +20,66 @@ function applyReport(R) {
 
 function applyLive(snap) {
   window.LIVE_ON = true;
-  var src = snap.source || "";
-  var real = src && src.indexOf("本地") < 0 && src.indexOf("样本") < 0;
-  window.DATA_TAG = real ? src : "行情未就绪";
-  window.DATA_NOTE = real
-    ? (src + " · 前复权日线 · 含最新交易日")
-    : "真实行情暂不可用";
-  window.FEED_ERRORS = snap.feed_errors || [];
-  window.HAS_TOKEN = !!snap.has_token;
-  HEALTH = snap.health;
-  HOME = snap.home;
-  HOME_ROWS = snap.home.rows;
-  WATCH = snap.watch;
-  if (Array.isArray(WATCH) && typeof rememberWatchGroup === "function") {
-    WATCH.forEach(function (w) { if (w && w.g) rememberWatchGroup(w.g); });
+  if (snap.source != null) {
+    var src = snap.source || "";
+    var real = src && src.indexOf("本地") < 0 && src.indexOf("样本") < 0;
+    window.DATA_TAG = real ? src : "行情未就绪";
+    window.DATA_NOTE = real
+      ? (src + " · 前复权日线 · 含最新交易日")
+      : "真实行情暂不可用";
   }
-  SYMBOLS = snap.symbols;
-  QUOTES = snap.quotes;
-  FILTERS = snap.filters;
-  SCREENS = snap.screens;
-  if (SCREENS.f1) SCREEN_ROWS = SCREENS.f1;
-  NOTIFS = snap.notifs;
-  LOGS = snap.logs;
-  INBOX = snap.inbox || [];
-  UNREAD = snap.unread || 0;
-  VERSIONS = snap.versions;
+  if (snap.feed_errors) window.FEED_ERRORS = snap.feed_errors;
+  if ("has_token" in snap) window.HAS_TOKEN = !!snap.has_token;
+  if (snap.health) HEALTH = snap.health;
+  if (snap.home) {
+    HOME = snap.home;
+    HOME_ROWS = snap.home.rows || [];
+  }
+  if (snap.watch) {
+    WATCH = snap.watch;
+    if (Array.isArray(WATCH) && typeof rememberWatchGroup === "function") {
+      WATCH.forEach(function (w) { if (w && w.g) rememberWatchGroup(w.g); });
+    }
+  }
+  if (snap.symbols) SYMBOLS = snap.symbols;
+  if (snap.filters) FILTERS = snap.filters;
+  if (snap.screens) {
+    SCREENS = snap.screens;
+    if (SCREENS.f1) SCREEN_ROWS = SCREENS.f1;
+  }
+  if (snap.notifs) NOTIFS = snap.notifs;
+  if (snap.logs) LOGS = snap.logs;
+  if (snap.inbox) INBOX = snap.inbox;
+  if (snap.unread != null) UNREAD = snap.unread;
+  if (snap.versions) VERSIONS = snap.versions;
   if (snap.rules) BT_RULES = snap.rules;
-  TRADES = snap.trades;
-  BT_REJECTS = snap.rejects;
-  REPORTS = snap.reports || {};
-  applyReport(REPORTS[mkt] || snap.report);
-  SIMS = snap.sims;
-  PORTFOLIO = snap.portfolio || {
-    summary: { cash: 0, market_value: 0, cost: 0, unrealized: 0, realized: 0, equity: 0, pnl: 0, position_n: 0, fill_n: 0 },
-    positions: [],
-    fills: [],
-    curve: { dates: [], equity: [], market_value: [], cash: [] },
-    as_of: null
-  };
-  SIM_POS_ALL = {};
-  SIM_ORD_ALL = {};
-  SIM_LOGS_ALL = {};
-  SIM_ALERT = [];
-  SIMS.forEach(function (s) {
-    SIM_POS_ALL[s.id] = s.positions || [];
-    SIM_ORD_ALL[s.id] = s.orders || [];
-    SIM_LOGS_ALL[s.id] = (s.logs || []).map(function (line) {
-      if (line && typeof line === "object") return line;
-      var text = String(line);
-      return { t: "", lvl: /拒|冻结|不足|止损/.test(text) ? "warn" : "info", m: text };
+  if (snap.trades) TRADES = snap.trades;
+  if (snap.rejects) BT_REJECTS = snap.rejects;
+  if (snap.reports || snap.report) {
+    REPORTS = snap.reports || {};
+    applyReport(REPORTS[mkt] || snap.report);
+  }
+  if (snap.sims) {
+    SIMS = snap.sims;
+    SIM_POS_ALL = {};
+    SIM_ORD_ALL = {};
+    SIM_LOGS_ALL = {};
+    SIM_ALERT = [];
+    SIMS.forEach(function (s) {
+      SIM_POS_ALL[s.id] = s.positions || [];
+      SIM_ORD_ALL[s.id] = s.orders || [];
+      SIM_LOGS_ALL[s.id] = (s.logs || []).map(function (line) {
+        if (line && typeof line === "object") return line;
+        var text = String(line);
+        return { t: "", lvl: /拒|冻结|不足|止损/.test(text) ? "warn" : "info", m: text };
+      });
+      (s.alerts || []).forEach(function (a) { SIM_ALERT.push(a); });
     });
-    (s.alerts || []).forEach(function (a) { SIM_ALERT.push(a); });
-  });
+  }
+  if (snap.portfolio) PORTFOLIO = snap.portfolio;
+  if (snap.watch) window.DESK_READY = true;
   var badge = document.querySelector(".badge");
-  if (badge) badge.textContent = String(snap.unread || 0);
+  if (badge && snap.unread != null) badge.textContent = String(snap.unread || 0);
   if (snap.user && snap.user.name) {
     var btn = document.getElementById("userBtn");
     var who = document.getElementById("userName");
@@ -133,7 +139,10 @@ function installCharts() {
     var s = list[quoteStock] || list[0];
     var bars = s ? barsFor(s.c) : [];
     if (!bars.length) {
-      host.innerHTML = '<div class="empty" style="padding:28px 16px"><div class="t">暂无日线</div><div class="d">该标的还没有真实行情。</div></div>';
+      var waiting = s && QUOTE_PENDING[s.c + ":" + (window.ADJ || "qfq")];
+      host.innerHTML = waiting
+        ? '<div class="empty" style="padding:28px 16px"><div class="t">正在加载日线</div><div class="d">打开行情后再读取这只标的的 K 线。</div></div>'
+        : '<div class="empty" style="padding:28px 16px"><div class="t">暂无日线</div><div class="d">该标的还没有真实行情。</div></div>';
       return;
     }
     if (window.KLine && window.KLine.available()) {
@@ -246,6 +255,62 @@ function reloadSnap() {
       syncMkt();
       render();
     });
+}
+
+var QUOTE_PENDING = {};
+var DESK_PENDING = null;
+
+function ensureDesk() {
+  if (window.DESK_READY) return Promise.resolve();
+  if (DESK_PENDING) return DESK_PENDING;
+  DESK_PENDING = fetch("/api/bootstrap?market=" + encodeURIComponent(mkt))
+    .then(asJSON)
+    .then(function (snap) {
+      applyLive(snap);
+      DESK_PENDING = null;
+    })
+    .catch(function (err) {
+      DESK_PENDING = null;
+      throw err;
+    });
+  return DESK_PENDING;
+}
+
+function quoteCodeNow() {
+  if (window.QUOTE_PIN) return QUOTE_PIN;
+  var list = typeof quoteUniverse === "function" ? quoteUniverse() : (WATCH || []).slice();
+  if (window.QUOTE_PIN) {
+    var pinned = null;
+    for (var i = 0; i < list.length; i++) if (list[i].c === QUOTE_PIN) pinned = list[i];
+    if (!pinned) list = [{ c: QUOTE_PIN }].concat(list);
+    else list = [pinned].concat(list.filter(function (w) { return w.c !== QUOTE_PIN; }));
+  }
+  var row = list[quoteStock] || list[0];
+  return row ? row.c : "";
+}
+
+function ensureQuoteBars(code) {
+  if (!code) return Promise.resolve();
+  var adj = window.ADJ || "qfq";
+  var cached = QUOTES[code];
+  if (cached && cached.adjust === adj && Array.isArray(cached.bars)) return Promise.resolve();
+  var key = code + ":" + adj;
+  if (QUOTE_PENDING[key]) return QUOTE_PENDING[key];
+  QUOTE_PENDING[key] = fetch("/api/quote/" + encodeURIComponent(code) + "?adjust=" + encodeURIComponent(adj))
+    .then(asJSON)
+    .then(function (pack) {
+      QUOTES[code] = QUOTES[code] || { news: [], sentiment: null };
+      QUOTES[code].bars = pack.bars || [];
+      QUOTES[code].adjust = pack.adjust || adj;
+      delete QUOTE_PENDING[key];
+    })
+    .catch(function () {
+      QUOTES[code] = QUOTES[code] || { news: [], sentiment: null };
+      QUOTES[code].bars = [];
+      QUOTES[code].adjust = adj;
+      delete QUOTE_PENDING[key];
+    });
+  return QUOTE_PENDING[key];
 }
 
 function bootAnalyst() {
@@ -484,10 +549,8 @@ function bootAnalyst() {
       setTimeout(function () {
         var picked = currentQuoteCode();
         if (!picked) return;
-        fetch("/api/quote/" + encodeURIComponent(picked) + "?adjust=raw")
-          .then(asJSON)
-          .then(function (pack) { if (QUOTES[picked]) { QUOTES[picked].bars = pack.bars; render(); } })
-          .catch(function () {});
+        window.ADJ = "raw";
+        ensureQuoteBars(picked).then(function () { render(); }).catch(function () {});
       }, 0);
     }
     var rerun = e.target.closest("[data-rerun]");
@@ -516,10 +579,7 @@ function bootAnalyst() {
       var code = currentQuoteCode();
       window.ADJ = mode;
       if (!code) { render(); return; }
-      fetch("/api/quote/" + encodeURIComponent(code) + "?adjust=" + mode)
-        .then(asJSON)
-        .then(function (pack) { if (QUOTES[code]) QUOTES[code].bars = pack.bars; render(); })
-        .catch(function () {});
+      ensureQuoteBars(code).then(function () { render(); }).catch(function () {});
       return;
     }
     var verBtn = e.target.closest("[data-v]");
@@ -622,7 +682,25 @@ function bootAnalyst() {
       return;
     }
   });
-  fetch("/api/bootstrap?market=" + encodeURIComponent(mkt))
+  var prevAfter = afterRender;
+  afterRender = function (page) {
+    if (page === "quote" && window.DESK_READY) {
+      var code = quoteCodeNow();
+      var adj = window.ADJ || "qfq";
+      var cached = code && QUOTES[code];
+      if (code && !(cached && cached.adjust === adj && Array.isArray(cached.bars))) {
+        ensureQuoteBars(code).then(function () {
+          if (cur === "quote" && quoteCodeNow() === code) render();
+        });
+      }
+    }
+    prevAfter(page);
+    if (page === "home" || !window.LIVE_ON || window.DESK_READY) return;
+    ensureDesk().then(function () {
+      if (cur === page) render();
+    }).catch(function () {});
+  };
+  fetch("/api/home?market=" + encodeURIComponent(mkt))
     .then(asJSON)
     .then(function (snap) {
       applyLive(snap);

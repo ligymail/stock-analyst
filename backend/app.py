@@ -185,15 +185,20 @@ def _sync_book(user_id: int) -> None:
     }
 
 
+def _page_snap(market: str, username: str) -> dict:
+    if market not in MARKETS:
+        market = "A"
+    snap = world().snapshot(market)
+    snap.pop("quotes", None)
+    snap["user"] = {"name": username}
+    return snap
+
+
 def _commit(request: Request, market: str = "A") -> dict:
     user = request.state.user
     save_user_state(user["id"], world().export_state())
     _sync_book(user["id"])
-    if market not in MARKETS:
-        market = "A"
-    snap = world().snapshot(market)
-    snap["user"] = {"name": user["username"]}
-    return snap
+    return _page_snap(market, user["username"])
 
 
 def _cookie_secure(request: Request) -> bool:
@@ -346,13 +351,26 @@ def me(request: Request):
     return {"user": {"name": user["username"]}}
 
 
-@api.get("/api/bootstrap")
-def bootstrap(request: Request, market: str = "A"):
+@api.get("/api/home")
+def home(request: Request, market: str = "A"):
     if market not in MARKETS:
         market = "A"
-    snap = world().snapshot(market)
-    snap["user"] = {"name": request.state.user["username"]}
-    return snap
+    engine = world()
+    return {
+        "health": engine._health_view(),
+        "home": engine._home_view(engine.screen_runs["f1"]),
+        "symbols": engine._symbol_rows(),
+        "source": engine.source,
+        "feed_errors": engine.feed_errors[:12],
+        "has_token": engine.has_token,
+        "unread": sum(1 for item in engine.inbox if not item["read"]),
+        "user": {"name": request.state.user["username"]},
+    }
+
+
+@api.get("/api/bootstrap")
+def bootstrap(request: Request, market: str = "A"):
+    return _page_snap(market, request.state.user["username"])
 
 
 @api.post("/api/watch")
@@ -580,9 +598,7 @@ def refresh_screen(request: Request):
         engine.refresh_live(persist=True)
     else:
         engine.refresh_screens()
-    snap = engine.snapshot()
-    snap["user"] = {"name": request.state.user["username"]}
-    return snap
+    return _page_snap("A", request.state.user["username"])
 
 
 @api.get("/api/report")
