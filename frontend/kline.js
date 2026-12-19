@@ -174,7 +174,7 @@
       layout: {
         background: { color: "#ffffff" },
         textColor: "#6b655c",
-        fontFamily: "IBM Plex Sans, system-ui, sans-serif",
+        fontFamily: "system-ui, -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif",
         fontSize: 11
       },
       localization: {
@@ -340,7 +340,7 @@
       layout: {
         background: { color: "#ffffff" },
         textColor: "#6b655c",
-        fontFamily: "Outfit, Noto Sans SC, system-ui, sans-serif",
+        fontFamily: "system-ui, -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif",
         fontSize: 11
       },
       grid: {
