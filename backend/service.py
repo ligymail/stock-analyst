@@ -26,6 +26,7 @@ from backend.engines import (
     walk_forward,
 )
 from backend.markets import MARKETS, cost_params, resolve_trading_day, trade_cost
+from backend import fx as fx_lib
 from backend import live_feed
 from backend import portfolio as portfolio_lib
 from backend import tushare_client
@@ -1456,33 +1457,67 @@ class World:
 
     def portfolio_view(self) -> dict:
         series_px = self._series_marks()
-        positions, summary = portfolio_lib.positions_from_fills(
-            self.portfolio_fills,
-            marks=self.portfolio_marks,
-            series_price=series_px,
-        )
+        fills = self.portfolio_fills
+        needed = fx_lib.needs_fx(fills)
+        book = fx_lib.book_for(fills) if needed else None
+        fx_info = book.payload(needed=True) if book is not None else fx_lib.cny_payload()
+        fx_of = book.rate if book is not None and fx_info.get("ok") else None
+        converted = (not needed) or bool(fx_of)
+        try:
+            positions, summary = portfolio_lib.positions_from_fills(
+                fills,
+                marks=self.portfolio_marks,
+                series_price=series_px,
+                fx_of=fx_of,
+            )
+        except ValueError:
+            converted = False
+            fx_of = None
+            positions, summary = portfolio_lib.positions_from_fills(
+                fills,
+                marks=self.portfolio_marks,
+                series_price=series_px,
+            )
         end = None
         for info in self.health.values():
             if info.get("as_of"):
                 end = info["as_of"]
                 break
-        curve = portfolio_lib.equity_curve(
-            self.portfolio_fills,
-            series_map=self.series,
-            marks=self.portfolio_marks,
-            end=end,
-        )
-        fills = sorted(
-            self.portfolio_fills,
-            key=lambda row: (row["date"], row["id"]),
-            reverse=True,
-        )
+        try:
+            curve = portfolio_lib.equity_curve(
+                fills,
+                series_map=self.series,
+                marks=self.portfolio_marks,
+                end=end,
+                fx_of=fx_of if converted else None,
+            )
+        except ValueError:
+            converted = False
+            curve = portfolio_lib.equity_curve(
+                fills,
+                series_map=self.series,
+                marks=self.portfolio_marks,
+                end=end,
+            )
+            positions, summary = portfolio_lib.positions_from_fills(
+                fills,
+                marks=self.portfolio_marks,
+                series_price=series_px,
+            )
+        summary["converted"] = converted
+        summary["base"] = "CNY" if converted else ""
+        shown = []
+        for row in sorted(fills, key=lambda item: (item["date"], item["id"]), reverse=True):
+            item = dict(row)
+            item["cur"] = fx_lib.currency_of(str(item.get("market") or "A"))
+            shown.append(item)
         return {
             "summary": summary,
             "positions": positions,
-            "fills": fills,
+            "fills": shown,
             "curve": curve,
             "as_of": end,
+            "fx": fx_info,
         }
 
     def add_portfolio_fill(self, raw: dict) -> dict:

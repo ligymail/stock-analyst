@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import Any, Callable
+
+FxRate = Callable[[str, str | None], float | None]
 
 
 def _f(value: Any, default: float = 0.0) -> float:
@@ -62,11 +64,28 @@ def normalize_fill(raw: dict, *, fill_id: str | None = None) -> dict:
 @dataclass
 class _Lot:
     qty: float
-    cost: float  # 含手续费摊入的总成本
+    cost: float  # 含手续费摊入的原币总成本
+    cost_cny: float  # 按买入日汇率折成的人民币成本
+    date: str
 
 
-def _fifo_apply(fills: list[dict]) -> tuple[dict[str, list[_Lot]], float, float, dict[str, dict]]:
-    """返回 open_lots、cash、realized_pnl、meta(code→name/market)。"""
+def _fx_rate(fx_of: FxRate | None, market: str, day: str | None) -> float:
+    if fx_of is None:
+        return 1.0
+    value = fx_of(market, day)
+    if value is None or value <= 0:
+        raise ValueError("汇率暂不可用")
+    return float(value)
+
+
+def _fifo_apply(
+    fills: list[dict],
+    fx_of: FxRate | None = None,
+) -> tuple[dict[str, list[_Lot]], float, float, dict[str, dict]]:
+    """返回 open_lots、cash、realized_pnl、meta(code→name/market)。
+
+    价格和手续费保持成交市场的原币。传入 fx_of 时，现金和已实现盈亏折成人民币。
+    """
     lots: dict[str, list[_Lot]] = {}
     meta: dict[str, dict] = {}
     cash = 0.0
@@ -74,33 +93,39 @@ def _fifo_apply(fills: list[dict]) -> tuple[dict[str, list[_Lot]], float, float,
     ordered = sorted(fills, key=lambda row: (row["date"], 0 if row["side"] == "buy" else 1, row["id"]))
     for fill in ordered:
         code = fill["code"]
-        meta[code] = {"name": fill["name"], "market": fill["market"]}
+        market = fill["market"]
+        meta[code] = {"name": fill["name"], "market": market}
         qty = float(fill["qty"])
         price = float(fill["price"])
         fee = float(fill["fee"])
+        rate = _fx_rate(fx_of, market, fill["date"])
         if fill["side"] == "buy":
-            cash -= price * qty + fee
-            lots.setdefault(code, []).append(_Lot(qty=qty, cost=price * qty + fee))
+            native = price * qty + fee
+            cash -= native * rate
+            lots.setdefault(code, []).append(
+                _Lot(qty=qty, cost=native, cost_cny=native * rate, date=fill["date"])
+            )
             continue
         held = sum(lot.qty for lot in lots.get(code, []))
         if qty > held + 1e-9:
             raise ValueError(f"{code} 可卖数量不足（持有 {held:g}，卖出 {qty:g}）")
-        cash += price * qty - fee
-        remain = qty
         proceeds = price * qty - fee
+        cash += proceeds * rate
+        remain = qty
         cost_basis = 0.0
         open_lots = lots.get(code, [])
         while remain > 1e-12 and open_lots:
             lot = open_lots[0]
             take = min(lot.qty, remain)
             ratio = take / lot.qty if lot.qty else 0.0
-            cost_basis += lot.cost * ratio
+            cost_basis += lot.cost_cny * ratio
             lot.qty -= take
             lot.cost -= lot.cost * ratio
+            lot.cost_cny -= lot.cost_cny * ratio
             remain -= take
             if lot.qty <= 1e-12:
                 open_lots.pop(0)
-        realized += proceeds - cost_basis
+        realized += proceeds * rate - cost_basis
         if not open_lots and code in lots:
             lots.pop(code, None)
     return lots, cash, realized, meta
@@ -111,8 +136,9 @@ def positions_from_fills(
     *,
     marks: dict[str, float] | None = None,
     series_price: dict[str, float] | None = None,
+    fx_of: FxRate | None = None,
 ) -> tuple[list[dict], dict]:
-    lots, cash, realized, meta = _fifo_apply(fills)
+    lots, cash, realized, meta = _fifo_apply(fills, fx_of)
     marks = marks or {}
     series_price = series_price or {}
     positions = []
@@ -120,7 +146,8 @@ def positions_from_fills(
     cost_total = 0.0
     for code, open_lots in sorted(lots.items()):
         qty = sum(lot.qty for lot in open_lots)
-        cost = sum(lot.cost for lot in open_lots)
+        native_cost = sum(lot.cost for lot in open_lots)
+        cost = sum(lot.cost_cny for lot in open_lots)
         if qty <= 1e-12:
             continue
         mark = marks.get(code)
@@ -133,22 +160,28 @@ def positions_from_fills(
                     mark = float(fill["price"])
                     break
         mark = float(mark or 0.0)
-        avg = cost / qty if qty else 0.0
-        mv = mark * qty
+        avg = native_cost / qty if qty else 0.0
+        info = meta.get(code) or {"name": code, "market": "A"}
+        rate = _fx_rate(fx_of, info["market"], None)
+        mv_native = mark * qty
+        mv = mv_native * rate
         upnl = mv - cost
         market_value += mv
         cost_total += cost
-        info = meta.get(code) or {"name": code, "market": "A"}
         positions.append(
             {
                 "c": code,
                 "n": info["name"],
                 "m": info["market"],
+                "cur": _currency_code(info["market"]),
                 "qty": round(qty, 6),
                 "avg": round(avg, 6),
                 "cost": round(cost, 2),
+                "cost_native": round(native_cost, 2),
                 "mark": round(mark, 6),
                 "mv": round(mv, 2),
+                "mv_native": round(mv_native, 2),
+                "fx": round(rate, 6),
                 "upnl": round(upnl, 2),
                 "upnl_pct": round(upnl / cost, 6) if cost else 0.0,
                 "mark_src": "manual" if code in marks else ("series" if code in series_price else "last_fill"),
@@ -192,14 +225,22 @@ def _price_on(series_map: dict[str, Any], code: str, day: str) -> float | None:
     return float(closes[best])
 
 
+def _currency_code(market: str) -> str:
+    from backend.markets import MARKETS
+
+    rule = MARKETS.get((market or "A").strip().upper())
+    return rule.currency if rule else "CNY"
+
+
 def equity_curve(
     fills: list[dict],
     *,
     series_map: dict[str, Any],
     marks: dict[str, float] | None = None,
     end: str | None = None,
+    fx_of: FxRate | None = None,
 ) -> dict:
-    """按日重建权益：当日现金 + 持仓盯市。"""
+    """按日重建权益：当日现金 + 持仓盯市。传入 fx_of 时折成人民币。"""
     if not fills:
         return {"dates": [], "equity": [], "market_value": [], "cash": []}
     marks = marks or {}
@@ -221,6 +262,7 @@ def equity_curve(
             cursor += timedelta(days=1)
 
     lots: dict[str, list[_Lot]] = {}
+    markets: dict[str, str] = {}
     cash = 0.0
     fi = 0
     dates, equity, mvs, cashes = [], [], [], []
@@ -229,14 +271,20 @@ def equity_curve(
             fill = ordered[fi]
             fi += 1
             code = fill["code"]
+            market = fill["market"]
+            markets[code] = market
             qty = float(fill["qty"])
             price = float(fill["price"])
             fee = float(fill["fee"])
+            rate = _fx_rate(fx_of, market, fill["date"])
             if fill["side"] == "buy":
-                cash -= price * qty + fee
-                lots.setdefault(code, []).append(_Lot(qty=qty, cost=price * qty + fee))
+                native = price * qty + fee
+                cash -= native * rate
+                lots.setdefault(code, []).append(
+                    _Lot(qty=qty, cost=native, cost_cny=native * rate, date=fill["date"])
+                )
             else:
-                cash += price * qty - fee
+                cash += (price * qty - fee) * rate
                 remain = qty
                 open_lots = lots.get(code, [])
                 while remain > 1e-12 and open_lots:
@@ -245,6 +293,7 @@ def equity_curve(
                     ratio = take / lot.qty if lot.qty else 0.0
                     lot.qty -= take
                     lot.cost -= lot.cost * ratio
+                    lot.cost_cny -= lot.cost_cny * ratio
                     remain -= take
                     if lot.qty <= 1e-12:
                         open_lots.pop(0)
@@ -260,7 +309,8 @@ def equity_curve(
                 px = _price_on(series_map, code, day)
             if px is None:
                 px = open_lots[-1].cost / open_lots[-1].qty if open_lots[-1].qty else 0.0
-            mv += float(px) * qty
+            rate = _fx_rate(fx_of, markets.get(code, "A"), day)
+            mv += float(px) * qty * rate
         dates.append(day)
         cashes.append(round(cash, 2))
         mvs.append(round(mv, 2))

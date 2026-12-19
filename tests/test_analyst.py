@@ -362,6 +362,118 @@ class AnalystTest(unittest.TestCase):
         clone.restore_state(exported)
         self.assertEqual(len(clone.portfolio_fills), len(self.world.portfolio_fills))
 
+    def test_fx_parse_and_weekend_rate(self):
+        from backend import fx as fx_lib
+
+        raw = (
+            'v_fxUSDCNY="310~美元人民币~USDCNY~6.7030~0~20261219030456~6.7052~6.7060~6.7093~6.7005~6.7030~6.7063~-0.0022~-0.03~0.32~0.59~0.47~-0.04~-4.06~7.0422~6.6449~2026-12-18";\n'
+            'v_fxHKDCNY="310~港币人民币~HKDCNY~0.8553~0~20261219055600~0.8558~0.8558~0.8562~0.8550~0.8553~0.8559~-0.0005~-0.06~0.26~0.59~0.53~0.11~-4.69~0.9048~0.8465~2026-12-18";'
+        )
+        rates, as_of = fx_lib.parse_tencent(raw.encode("gbk"))
+        self.assertAlmostEqual(rates["USD"], 6.7030)
+        self.assertAlmostEqual(rates["HKD"], 0.8553)
+        self.assertEqual(as_of, "2026-12-18")
+        history = {"2026-12-04": 0.85151, "2026-12-07": 0.85087}
+        self.assertAlmostEqual(fx_lib.rate_on(history, "2026-12-06", 0.9), 0.85151)
+        self.assertAlmostEqual(fx_lib.rate_on({}, "2026-12-06", 0.9), 0.9)
+
+    def test_portfolio_converts_foreign_holdings_to_cny(self):
+        from backend import fx as fx_lib
+        from backend import portfolio as portfolio_lib
+
+        fills = [
+            portfolio_lib.normalize_fill(
+                {"side": "buy", "code": "00700", "name": "腾讯控股", "market": "HK", "date": "2026-12-04", "price": 400, "qty": 100, "fee": 50},
+                fill_id="hk1",
+            ),
+            portfolio_lib.normalize_fill(
+                {"side": "buy", "code": "AAPL", "name": "苹果", "market": "US", "date": "2026-12-07", "price": 200, "qty": 10, "fee": 1},
+                fill_id="us1",
+            ),
+            portfolio_lib.normalize_fill(
+                {"side": "buy", "code": "600519", "name": "贵州茅台", "market": "A", "date": "2026-12-07", "price": 1400, "qty": 1, "fee": 5},
+                fill_id="a1",
+            ),
+        ]
+        book = fx_lib.FxBook(
+            {"ok": True, "USD": 7.0, "HKD": 0.90, "as_of": "2026-12-18", "source": "test"},
+            {"USD": {"2026-12-07": 7.2}, "HKD": {"2026-12-04": 0.85}},
+        )
+        positions, summary = portfolio_lib.positions_from_fills(
+            fills,
+            marks={"00700": 420, "AAPL": 210, "600519": 1500},
+            fx_of=book.rate,
+        )
+        by_code = {row["c"]: row for row in positions}
+        self.assertAlmostEqual(by_code["00700"]["avg"], 400.5)
+        self.assertAlmostEqual(by_code["00700"]["mark"], 420)
+        self.assertAlmostEqual(by_code["00700"]["mv_native"], 42000)
+        self.assertAlmostEqual(by_code["00700"]["cost"], 40050 * 0.85, places=2)
+        self.assertAlmostEqual(by_code["00700"]["mv"], 42000 * 0.90, places=2)
+        self.assertAlmostEqual(by_code["AAPL"]["mv"], 2100 * 7.0, places=2)
+        self.assertAlmostEqual(by_code["AAPL"]["cost"], 2001 * 7.2, places=2)
+        self.assertAlmostEqual(by_code["600519"]["mv"], 1500, places=2)
+        self.assertAlmostEqual(by_code["600519"]["avg"], 1405)
+        cash = -(40050 * 0.85 + 2001 * 7.2 + 1405)
+        self.assertAlmostEqual(summary["cash"], cash, places=2)
+        self.assertAlmostEqual(summary["market_value"], 42000 * 0.90 + 2100 * 7.0 + 1500, places=2)
+        self.assertAlmostEqual(summary["equity"], summary["cash"] + summary["market_value"], places=2)
+        native_positions, native = portfolio_lib.positions_from_fills(fills, marks={"00700": 420, "AAPL": 210, "600519": 1500})
+        self.assertAlmostEqual(native["market_value"], 42000 + 2100 + 1500, places=2)
+        self.assertNotAlmostEqual(native["market_value"], summary["market_value"], places=2)
+        with self.assertRaises(ValueError):
+            portfolio_lib.positions_from_fills(fills, fx_of=lambda market, day: None if market == "US" else 1.0)
+
+        fx_lib.set_override(book)
+        try:
+            self.world.portfolio_fills = []
+            self.world.portfolio_marks = {}
+            for fill in fills:
+                self.world.portfolio_fills.append(fill)
+            self.world.portfolio_marks.update({"00700": 420, "AAPL": 210, "600519": 1500})
+            view = self.world.portfolio_view()
+            self.assertTrue(view["fx"]["needed"])
+            self.assertTrue(view["summary"]["converted"])
+            self.assertAlmostEqual(view["summary"]["market_value"], summary["market_value"], places=2)
+            self.assertEqual(view["positions"][0]["cur"] in ("HKD", "USD", "CNY"), True)
+            apple = next(row for row in view["fills"] if row["code"] == "AAPL")
+            self.assertEqual(apple["cur"], "USD")
+            self.assertAlmostEqual(apple["price"], 200)
+        finally:
+            fx_lib.set_override(None)
+            self.world.portfolio_fills = []
+            self.world.portfolio_marks = {}
+
+    def test_portfolio_keeps_cny_when_fx_missing(self):
+        from backend import fx as fx_lib
+
+        fx_lib.set_override(fx_lib.FxBook({"ok": False, "USD": None, "HKD": None}, {}))
+        try:
+            self.world.portfolio_fills = [
+                {
+                    "id": "usmiss",
+                    "side": "buy",
+                    "code": "AAPL",
+                    "name": "苹果",
+                    "market": "US",
+                    "date": "2026-12-07",
+                    "price": 200,
+                    "qty": 2,
+                    "fee": 1,
+                    "note": "",
+                }
+            ]
+            self.world.portfolio_marks = {"AAPL": 200}
+            view = self.world.portfolio_view()
+            self.assertFalse(view["fx"]["ok"])
+            self.assertFalse(view["summary"]["converted"])
+            self.assertAlmostEqual(view["positions"][0]["mark"], 200)
+            self.assertAlmostEqual(view["positions"][0]["mv"], 400)
+        finally:
+            fx_lib.set_override(None)
+            self.world.portfolio_fills = []
+            self.world.portfolio_marks = {}
+
 
 class ApiTest(unittest.TestCase):
     @classmethod

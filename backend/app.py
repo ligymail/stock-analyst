@@ -658,7 +658,8 @@ def symbol_last(code: str, market: str = "A", quote: str = "", saa: str = ""):
 
 def _fee_text(market: str, side: str) -> str:
     rule = MARKETS[market]
-    commission = f"佣金万{rule.commission * 10000:g}，最低 {rule.min_commission:g} 元"
+    unit = {"CNY": "元", "HKD": "港币", "USD": "美元"}.get(rule.currency, rule.currency)
+    commission = f"佣金万{rule.commission * 10000:g}，最低 {rule.min_commission:g} {unit}"
     stamp = rule.stamp_buy if side == "buy" else rule.stamp_sell
     if stamp:
         return commission + f"，印花税 {stamp * 100:g}%"
