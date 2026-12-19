@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import httpx
@@ -23,6 +26,10 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; stock-analyst/1.0)"}
 US_EXCHANGES = {"oq", "n", "am", "ps", "ob", "pk"}
 QUOTE_KEY = re.compile(r"^(sh|sz|bj|hk|us|jj)[A-Za-z0-9.]{1,16}$")
 MARKET_LABEL = {"A": "A 股", "HK": "港股", "US": "美股", "F": "基金"}
+_SEARCH_TTL = 30.0
+_SEARCH_CACHE_MAX = 128
+_SEARCH_CACHE: dict[str, tuple[float, list[dict[str, str]]]] = {}
+_SEARCH_LOCK = threading.Lock()
 
 
 def _decode_hint(raw: str) -> str:
@@ -175,21 +182,52 @@ def _rank(query: str, row: dict[str, str]) -> tuple[int, int]:
     return (3, 0)
 
 
+def _tencent_hits(query: str) -> list[dict[str, str]]:
+    try:
+        with httpx.Client(timeout=TIMEOUT, headers=HEADERS, follow_redirects=True) as client:
+            response = client.get(SMARTBOX, params={"v": "2", "q": query, "t": "all"})
+            response.raise_for_status()
+            return parse_hint(response.text)
+    except httpx.HTTPError:
+        return []
+
+
+def _cache_get(query: str) -> list[dict[str, str]] | None:
+    now = time.monotonic()
+    with _SEARCH_LOCK:
+        hit = _SEARCH_CACHE.get(query)
+        if hit is None:
+            return None
+        saved_at, rows = hit
+        if now - saved_at > _SEARCH_TTL:
+            _SEARCH_CACHE.pop(query, None)
+            return None
+        return [dict(row) for row in rows]
+
+
+def _cache_put(query: str, rows: list[dict[str, str]]) -> None:
+    if not rows:
+        return
+    with _SEARCH_LOCK:
+        if len(_SEARCH_CACHE) >= _SEARCH_CACHE_MAX:
+            oldest = min(_SEARCH_CACHE, key=lambda key: _SEARCH_CACHE[key][0])
+            _SEARCH_CACHE.pop(oldest, None)
+        _SEARCH_CACHE[query] = (time.monotonic(), [dict(row) for row in rows])
+
+
 def search_symbols(query: str) -> list[dict[str, str]]:
     q = (query or "").strip()
     if not q:
         return []
     q = q[:40]
-    hits: list[dict[str, str]] = []
-    try:
-        with httpx.Client(timeout=TIMEOUT, headers=HEADERS, follow_redirects=True) as client:
-            response = client.get(SMARTBOX, params={"v": "2", "q": q, "t": "all"})
-            response.raise_for_status()
-            hits = parse_hint(response.text)
-    except httpx.HTTPError:
-        hits = []
-    hits.extend(_fund_hits(q))
-    hits.extend(search_wealth(q))
+    cached = _cache_get(q)
+    if cached is not None:
+        return cached
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        tencent = pool.submit(_tencent_hits, q)
+        funds = pool.submit(_fund_hits, q)
+        wealth = pool.submit(search_wealth, q)
+        hits = tencent.result() + funds.result() + wealth.result()
     if not hits:
         hits = _local_hits(q)
     merged: list[dict[str, str]] = []
@@ -201,7 +239,9 @@ def search_symbols(query: str) -> list[dict[str, str]]:
         seen.add(key)
         merged.append(row)
     merged.sort(key=lambda row: _rank(q, row))
-    return merged[:12]
+    merged = merged[:12]
+    _cache_put(q, merged)
+    return merged
 
 
 def fund_profile(code: str) -> tuple[str, float | None]:

@@ -5,7 +5,9 @@ from __future__ import annotations
 import os
 import sqlite3
 import tempfile
+import time
 import unittest
+from unittest.mock import patch
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -546,6 +548,35 @@ class ApiTest(unittest.TestCase):
         quote = self.client.get("/api/quote/600519")
         self.assertEqual(quote.status_code, 200)
         self.assertGreater(len(quote.json()["bars"]), 0)
+
+    def test_symbol_search_runs_sources_together_and_caches(self):
+        from fastapi.testclient import TestClient
+
+        from backend import symbol_search
+        from backend.app import app
+
+        symbol_search._SEARCH_CACHE.clear()
+
+        def slow(rows):
+            def _inner(_query):
+                time.sleep(0.25)
+                return [dict(row) for row in rows]
+            return _inner
+
+        stock = {"c": "600519", "n": "贵州茅台", "m": "A", "ml": "A 股", "quote": "sh600519"}
+        fund = {"c": "110022", "n": "易方达消费", "m": "F", "ml": "基金", "quote": "jj110022"}
+        with patch.object(symbol_search, "_tencent_hits", side_effect=slow([stock])), patch.object(
+            symbol_search, "_fund_hits", side_effect=slow([fund])
+        ), patch.object(symbol_search, "search_wealth", side_effect=slow([])):
+            started = time.perf_counter()
+            hits = symbol_search.search_symbols("600519")
+            elapsed = time.perf_counter() - started
+            again = symbol_search.search_symbols("600519")
+        self.assertLess(elapsed, 0.55)
+        self.assertEqual([row["c"] for row in hits], ["600519", "110022"])
+        self.assertEqual(again, hits)
+        anon = TestClient(app)
+        self.assertEqual(anon.get("/api/symbols/search", params={"q": "600519"}).status_code, 401)
 
     def test_portfolio_api_persists_per_user(self):
         from fastapi.testclient import TestClient

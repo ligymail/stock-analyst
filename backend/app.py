@@ -156,14 +156,19 @@ def bind_user(user_id: int) -> None:
         engine.portfolio_marks = book.setdefault("portfolio_marks", {})
 
 
-def require_user(request: Request) -> Iterator[dict]:
+def require_login(request: Request) -> dict:
     user = user_from_token(request.cookies.get(COOKIE))
     if user is None:
         raise HTTPException(status_code=401, detail="请先登录")
+    request.state.user = user
+    return user
+
+
+def require_user(request: Request) -> Iterator[dict]:
+    user = require_login(request)
     _user_lock.acquire()
     try:
         bind_user(user["id"])
-        request.state.user = user
         yield user
     finally:
         _user_lock.release()
@@ -612,8 +617,8 @@ def report(market: str = "A", version: str = "v3"):
     return world().report_view(market, version)
 
 
-@api.get("/api/symbols/search")
-def symbol_search(q: str = ""):
+@app.get("/api/symbols/search")
+def symbol_search(q: str = "", _user: dict = Depends(require_login)):
     return {"q": q, "hits": search_symbols(q)}
 
 
