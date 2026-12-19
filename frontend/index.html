@@ -523,11 +523,11 @@ var MKT={
     poolN:'5,400+',poolU:'只',poolFull:'全 A 股 5,400+ 只',scopeAll:'全 A 股',idx:'沪深300',base:'沪深300',n3:'待加载',tznote:'交易所本地时间（北京时间）'},
  HK:{id:'HK',label:'港股',full:'香港交易所主板',cur:'HKD',curSym:'HK$',cal:'hk_tradecal 港股日历',upd:'交易日 18:00',tz:'Asia/Hong_Kong',
     sfx:{HK:'.HK'},settle:'T+2 交收',limit:'无涨跌幅限制 · VCM 冷静期',lot:'每手股数按交易所规定（不等同 100 股）',
-    hours:'09:30–12:00 / 13:00–16:00',fx:'港元计价，可选折算人民币（汇率单列）',fee:'佣金 + 交易征费 + 印花税（双边 0.1%）',
+    hours:'09:30–12:00 / 13:00–16:00',fx:'港元成交，持仓市值折人民币',fee:'佣金 + 交易征费 + 印花税（双边 0.1%）',
     poolN:'2,600+',poolU:'只',poolFull:'港股主板 2,600+ 只',scopeAll:'港股主板',idx:'恒生指数',base:'恒生指数',n3:'待加载',tznote:'交易所本地时间（香港）'},
  US:{id:'US',label:'美股',full:'NASDAQ / NYSE',cur:'USD',curSym:'$',cal:'us_tradecal 美股日历',upd:'次日 05:00（北京）',tz:'America/New_York',
     sfx:{NASDAQ:'.NASDAQ',NYSE:'.NYSE'},settle:'T+1 交收',limit:'无涨跌幅限制',lot:'1 股起（碎股单独申报）',
-    hours:'09:30–16:00（盘前 04:00 / 盘后 20:00）',fx:'美元计价，可选折算人民币（汇率单列）',fee:'佣金 + 监管费，无印花税',
+    hours:'09:30–16:00（盘前 04:00 / 盘后 20:00）',fx:'美元成交，持仓市值折人民币',fee:'佣金 + 监管费，无印花税',
     poolN:'10,000+',poolU:'只',poolFull:'美股主板 10,000+ 只',scopeAll:'美股主板',idx:'标普500',base:'标普500',n3:'待加载',tznote:'交易所本地时间（纽约）'},
  F:{id:'F',label:'基金',full:'公募基金 / 场内 ETF',cur:'CNY',curSym:'¥',cal:'SSE / SZSE 日历（同 A 股）',upd:'交易日 17:00',tz:'Asia/Shanghai',
     sfx:{SH:'.SH',SZ:'.SZ',OF:'.OF'},settle:'场内 T+1 · 场外按确认日',limit:'场内 ETF 无涨跌停 · 场外按净值',lot:'场内整手 100 份 · 场外按份申购',
@@ -1692,7 +1692,24 @@ var PORTFOLIO={summary:{cash:0,market_value:0,cost:0,unrealized:0,realized:0,equ
 var portErr='';
 var portDlg=null;
 var portSearchTimer=null;
+function portSym(market){
+  var mk=MKT[market]||MKT.A;
+  return mk.curSym||'¥';
+}
+function portNative(v, market){
+  var n=Number(v||0);
+  var s=n<0?'-':'';
+  return s+portSym(market)+Math.abs(n).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:3});
+}
+function portConverted(){
+  var S=(PORTFOLIO&&PORTFOLIO.summary)||{};
+  var fx=(PORTFOLIO&&PORTFOLIO.fx)||{};
+  if(S.converted===false) return false;
+  if(fx.needed && fx.ok===false) return false;
+  return true;
+}
 function portMoney(v){
+  if(!portConverted()) return '—';
   var n=Number(v||0);
   var s=n<0?'-':'';
   return s+'¥'+Math.abs(n).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -1703,13 +1720,32 @@ function portPct(v){
   return '<span class="num '+c+'">'+(n>0?'+':'')+n.toFixed(2)+'%</span>';
 }
 function portPnl(v){
+  if(!portConverted()) return '<span class="num muted">—</span>';
   var n=Number(v||0);
   var c=n>0?'up':(n<0?'down':'muted');
   var body=Math.abs(n).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
   return '<span class="num '+c+'">'+(n>0?'+':(n<0?'-':''))+'¥'+body+'</span>';
 }
+function portFxNote(){
+  var fx=(PORTFOLIO&&PORTFOLIO.fx)||{};
+  if(!fx.needed) return '';
+  if(!portConverted()){
+    return '<div class="autherr" style="display:block;margin:0 0 10px">汇率暂时取不到，港股和美股还不能折成人民币市值。成交价仍按原币显示。</div>';
+  }
+  var bits=[];
+  if(fx.USD) bits.push('1 美元 = '+Number(fx.USD).toFixed(4)+' 人民币');
+  if(fx.HKD) bits.push('1 港币 = '+Number(fx.HKD).toFixed(4)+' 人民币');
+  var when=fx.as_of?(' · '+fx.as_of):'';
+  var src=fx.source?(' · '+fx.source):'';
+  var hist=fx.history_ok===false?'。历史汇率暂缺，成交暂按最新汇率折算':'。成交按当日汇率，持仓按最新汇率';
+  return '<div class="mini" style="margin:-4px 0 10px">权益和持仓市值已折成人民币。'+bits.join('，')+when+src+hist+'</div>';
+}
 function portChart(host){
   if(!host) return;
+  if(!portConverted() && PORTFOLIO.fx && PORTFOLIO.fx.needed){
+    host.innerHTML='<div class="empty" style="padding:28px 16px"><div class="t">汇率未就绪</div><div class="d">港股和美股要折成人民币后才画权益曲线。</div></div>';
+    return;
+  }
   var curve=(PORTFOLIO&&PORTFOLIO.curve)||{};
   var dates=curve.dates||[];
   var equity=curve.equity||[];
@@ -1728,21 +1764,23 @@ function viewPortfolio(){
   var positions=PORTFOLIO.positions||[];
   var fills=PORTFOLIO.fills||[];
   var today=(window.HEALTH&&HEALTH.A&&HEALTH.A.date)||'';
+  var unit=portConverted()?'人民币':'待折算';
   var stats='<div class="stats" style="grid-template-columns:repeat(3,1fr)">'+
-    '<div class="stat"><div class="l">总权益</div><div class="v num">'+(portMoney(S.equity))+'</div><div class="s">现金 + 持仓市值</div></div>'+
-    '<div class="stat"><div class="l">持仓市值</div><div class="v num">'+portMoney(S.market_value)+'</div><div class="s">成本 '+portMoney(S.cost)+'</div></div>'+
+    '<div class="stat"><div class="l">总权益</div><div class="v num">'+(portMoney(S.equity))+'</div><div class="s">现金 + 持仓市值 · '+unit+'</div></div>'+
+    '<div class="stat"><div class="l">持仓市值</div><div class="v num">'+portMoney(S.market_value)+'</div><div class="s">成本 '+portMoney(S.cost)+' · '+unit+'</div></div>'+
     '<div class="stat"><div class="l">累计盈亏</div><div class="v">'+portPnl(S.pnl)+'</div><div class="s">浮动 '+portMoney(S.unrealized)+' · 已实现 '+portMoney(S.realized)+'</div></div>'+
     '</div>';
-  var posTb='<div class="card"><div class="chead"><span class="t">当前持仓</span><span class="s">'+positions.length+' 只</span></div>'+
+  var posTb='<div class="card"><div class="chead"><span class="t">当前持仓</span><span class="s">'+positions.length+' 只 · 市值人民币</span></div>'+
     '<div class="tbwrap"><table class="tb"><thead><tr><th style="width:56px">市场</th><th style="width:74px">代码</th><th style="width:120px">名称</th>'+
     '<th class="r">数量</th><th class="r">成本价</th><th class="r">现价</th><th class="r">市值</th><th class="r">浮动盈亏</th><th class="r">收益率</th><th></th></tr></thead><tbody>'+
     (positions.length?positions.map(function(p){
+      var mv=portConverted()?portMoney(p.mv):portNative(p.mv_native!=null?p.mv_native:p.mv, p.m);
       return '<tr><td>'+marketChip(p.m)+'</td><td class="num">'+p.c+'</td><td>'+escAttr(p.n)+'</td>'+
         '<td class="r num">'+Number(p.qty).toLocaleString('zh-CN')+'</td>'+
-        '<td class="r num">'+Number(p.avg).toFixed(3)+'</td>'+
-        '<td class="r num">'+Number(p.mark).toFixed(3)+'</td>'+
-        '<td class="r num">'+portMoney(p.mv)+'</td>'+
-        '<td class="r">'+portPnl(p.upnl)+'</td>'+
+        '<td class="r num">'+portNative(p.avg, p.m)+'</td>'+
+        '<td class="r num">'+portNative(p.mark, p.m)+'</td>'+
+        '<td class="r num">'+mv+'</td>'+
+        '<td class="r">'+(portConverted()?portPnl(p.upnl):'—')+'</td>'+
         '<td class="r">'+portPct(p.upnl_pct)+'</td>'+
         '<td><button class="btn sm" data-port-sell="'+escAttr(p.c)+'">卖出</button> <button class="btn sm" data-port-mark="'+escAttr(p.c)+'">改现价</button></td></tr>';
     }).join(''):'<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:16px 0;font-size:12px">暂无持仓，先登记一笔买入</td></tr>')+
@@ -1754,19 +1792,20 @@ function viewPortfolio(){
       var amt=(Number(f.price)*Number(f.qty))+(f.side==='buy'?Number(f.fee):-Number(f.fee));
       return '<tr><td class="num">'+f.date+'</td><td><span class="chip '+(f.side==='buy'?'p':'t')+'">'+(f.side==='buy'?'买入':'卖出')+'</span></td>'+
         '<td>'+marketChip(f.market)+'</td><td class="num">'+f.code+'</td><td>'+escAttr(f.name)+'</td>'+
-        '<td class="r num">'+Number(f.price).toFixed(3)+'</td><td class="r num">'+Number(f.qty).toLocaleString('zh-CN')+'</td>'+
-        '<td class="r num">'+Number(f.fee).toFixed(2)+'</td><td class="r num">'+portMoney(amt)+'</td>'+
+        '<td class="r num">'+portNative(f.price, f.market)+'</td><td class="r num">'+Number(f.qty).toLocaleString('zh-CN')+'</td>'+
+        '<td class="r num">'+portNative(f.fee, f.market)+'</td><td class="r num">'+portNative(amt, f.market)+'</td>'+
         '<td><button class="btn sm" data-port-del="'+escAttr(f.id)+'">'+ico('trash',12)+'</button></td></tr>';
     }).join(''):'<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:16px 0;font-size:12px">还没有成交记录</td></tr>')+
     '</tbody></table></div></div>';
-  return '<div class="phead"><div><div class="h">我的投资</div></div><div class="s">登记真实买卖 · 自动算持仓、盈亏与权益曲线</div>'+
+  return '<div class="phead"><div><div class="h">我的投资</div></div><div class="s">买卖按市场原币记账 · 权益和持仓市值折成人民币</div>'+
     '<div class="acts">'+
       '<button class="btn pri" type="button" data-port-open="buy">买入</button>'+
       '<button class="btn" type="button" data-port-open="sell"'+(positions.length?'':' disabled')+'>卖出</button>'+
       '<span class="chip ghost">'+ico('doc',12)+' '+(PORTFOLIO.as_of||today)+'</span></div></div>'+
     (portErr?'<div class="autherr" style="display:block;margin:0 0 10px">'+escAttr(portErr)+'</div>':'')+
+    portFxNote()+
     stats+
-    '<div class="card" style="margin:12px 0"><div class="chead"><span class="t">权益曲线</span><span class="s">现金 + 持仓市值（盯市）</span></div>'+
+    '<div class="card" style="margin:12px 0"><div class="chead"><span class="t">权益曲线</span><span class="s">'+(portConverted()?'人民币 · 现金 + 持仓市值（盯市）':'汇率未就绪，曲线暂按原币')+'</span></div>'+
     '<div id="porteq" class="chartbox" style="height:220px;padding:8px 10px 12px"></div></div>'+
     posTb+
     '<div style="height:12px"></div>'+fillTb+
@@ -1792,7 +1831,7 @@ function portDialogHTML(){
       '<select id="portSellCode">'+opts+'</select>'+
       '<div class="grid2" style="margin-top:8px">'+
         '<div><div class="glab">日期</div><input id="portDate" type="date" max="'+escAttr(today)+'" value="'+escAttr(portDlg.date||today)+'" /></div>'+
-        '<div><div class="glab">价格</div><input id="portPrice" type="number" min="0" step="0.001" value="'+escAttr(portDlg.price||'')+'" /></div>'+
+        '<div><div class="glab">价格（'+(MKT[portDlg.market]||MKT.A).cur+'）</div><input id="portPrice" type="number" min="0" step="0.001" value="'+escAttr(portDlg.price||'')+'" /></div>'+
         '<div><div class="glab">数量</div><input id="portQty" type="number" min="0" step="1" max="'+escAttr(held)+'" value="'+escAttr(portDlg.qty||'')+'" /></div>'+
         '<div><div class="glab">可卖</div><input value="'+escAttr(held)+'" disabled /></div>'+
       '</div>'+
@@ -1813,7 +1852,7 @@ function portDialogHTML(){
     '<div class="hits" id="portHits">'+(hits||'<div class="mini" style="padding:10px">输入代码或名称后显示匹配结果</div>')+'</div>'+
     '<div class="grid2">'+
       '<div><div class="glab">日期</div><input id="portDate" type="date" max="'+escAttr(today)+'" value="'+escAttr(portDlg.date||today)+'" /></div>'+
-      '<div><div class="glab">价格</div><input id="portPrice" type="number" min="0" step="0.001" value="'+escAttr(portDlg.price||'')+'" placeholder="成交价" /></div>'+
+      '<div><div class="glab">价格'+(portDlg.market?('（'+(MKT[portDlg.market]||MKT.A).cur+'）'):'')+'</div><input id="portPrice" type="number" min="0" step="0.001" value="'+escAttr(portDlg.price||'')+'" placeholder="按市场原币填写成交价" /></div>'+
       '<div><div class="glab">数量</div><input id="portQty" type="number" min="0" step="'+(portDlg.market==='F'?'0.01':'1')+'" value="'+escAttr(portDlg.qty||'')+'" placeholder="股 / 份" /></div>'+
       '<div><div class="glab">市场</div><input value="'+escAttr(portDlg.ml||'')+'" disabled /></div>'+
     '</div>'+
@@ -1858,7 +1897,7 @@ function refreshPortFee(){
     .then(function(r){ return r.json().then(function(j){ if(!r.ok) throw new Error((j&&j.detail)||'手续费计算失败'); return j; }); })
     .then(function(j){
       portDlg.fee=j.fee;
-      portDlg.feeText='手续费 ¥'+Number(j.fee).toFixed(2)+' · '+(j.text||'按市场通行规则');
+      portDlg.feeText='手续费 '+portNative(j.fee, portDlg.market)+' · '+(j.text||'按市场通行规则');
       var live=document.getElementById('portFeeBox');
       if(live) live.textContent=portDlg.feeText;
     })
@@ -2067,7 +2106,9 @@ function afterRender(p){
     var pmark=e.target.closest('[data-port-mark]');
     if(pmark){
       var mc=pmark.getAttribute('data-port-mark');
-      var px=window.prompt('更新 '+mc+' 的现价（用于样本外标的盯市）','');
+      var hit=(PORTFOLIO.positions||[]).filter(function(p){ return p.c===mc; })[0];
+      var cur=hit?((MKT[hit.m]||MKT.A).cur):'原币';
+      var px=window.prompt('更新 '+mc+' 的现价（'+cur+'，用于样本外标的盯市）','');
       if(px==null) return;
       var price=Number(px);
       if(!(price>0)){ portErr='现价必须大于 0'; render(); return; }
