@@ -524,6 +524,29 @@ class ApiTest(unittest.TestCase):
         cleared = self.client.post("/api/inbox/read")
         self.assertEqual(cleared.json()["unread"], 0)
 
+    def test_home_omits_klines_until_quote(self):
+        from fastapi.testclient import TestClient
+
+        from backend.app import app
+
+        anon = TestClient(app)
+        self.assertEqual(anon.get("/api/home").status_code, 401)
+        home = self.client.get("/api/home")
+        self.assertEqual(home.status_code, 200)
+        payload = home.json()
+        self.assertIn("home", payload)
+        self.assertIn("rows", payload["home"])
+        self.assertNotIn("quotes", payload)
+        self.assertNotIn("watch", payload)
+        self.assertNotIn("portfolio", payload)
+        boot = self.client.get("/api/bootstrap")
+        self.assertEqual(boot.status_code, 200)
+        self.assertIn("watch", boot.json())
+        self.assertNotIn("quotes", boot.json())
+        quote = self.client.get("/api/quote/600519")
+        self.assertEqual(quote.status_code, 200)
+        self.assertGreater(len(quote.json()["bars"]), 0)
+
     def test_portfolio_api_persists_per_user(self):
         from fastapi.testclient import TestClient
 
