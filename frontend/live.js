@@ -1,5 +1,6 @@
 /* 把服务端快照写进原型已有的数据，并让 K 线 / 净值使用服务端序列。 */
 var QUOTES = {};
+window.QUOTES = QUOTES;
 var HEALTH = null;
 var HOME = null;
 var SYMBOLS = [];
@@ -141,7 +142,7 @@ function installCharts() {
     if (!bars.length) {
       var waiting = s && QUOTE_PENDING[s.c + ":" + (window.ADJ || "qfq")];
       host.innerHTML = waiting
-        ? '<div class="empty" style="padding:28px 16px"><div class="t">正在加载日线</div><div class="d">打开行情后再读取这只标的的 K 线。</div></div>'
+        ? '<div class="loadpage" style="min-height:240px" role="status"><div class="box"><div class="loadspin" aria-hidden="true"></div><div class="t">加载中</div><div class="d">正在读取这只标的的日线。</div></div></div>'
         : '<div class="empty" style="padding:28px 16px"><div class="t">暂无日线</div><div class="d">该标的还没有真实行情。</div></div>';
       return;
     }
@@ -263,6 +264,7 @@ var DESK_PENDING = null;
 function ensureDesk() {
   if (window.DESK_READY) return Promise.resolve();
   if (DESK_PENDING) return DESK_PENDING;
+  window.DESK_ERROR = "";
   DESK_PENDING = fetch("/api/bootstrap?market=" + encodeURIComponent(mkt))
     .then(asJSON)
     .then(function (snap) {
@@ -271,6 +273,7 @@ function ensureDesk() {
     })
     .catch(function (err) {
       DESK_PENDING = null;
+      if (!(err && err.message === "auth")) window.DESK_ERROR = "行情和持仓暂时没有取到。";
       throw err;
     });
   return DESK_PENDING;
@@ -366,23 +369,20 @@ function bootAnalyst() {
         .then(function () { return reloadSnap(); })
         .then(function () {
           if (hit.m) mkt = hit.m;
-          QUOTE_PIN = hit.c;
+          window.QUOTE_PIN = hit.c;
           quoteStock = 0;
           cur = "quote";
           syncNav();
           render();
-          return fetch("/api/quote/" + encodeURIComponent(hit.c) + "?adjust=" + encodeURIComponent(window.ADJ || "qfq")).then(asJSON);
+          return ensureQuoteBars(hit.c);
         })
-        .then(function (pack) {
-          if (pack && pack.bars) {
-            QUOTES[hit.c] = QUOTES[hit.c] || {};
-            QUOTES[hit.c].bars = pack.bars;
-            render();
-          }
+        .then(function () {
+          render();
         })
         .catch(function () {
           drop.innerHTML = '<div style="padding:8px 12px;color:var(--muted);font-size:12px">没有这只标的的真实行情</div>';
           drop.style.display = "block";
+          render();
         });
     });
   }
@@ -467,9 +467,24 @@ function bootAnalyst() {
     var refresh = e.target.closest("#refreshBtn");
     if (refresh) {
       refresh.classList.add("spin");
+      window.PAGE_LOADING = "正在刷新行情和持仓。";
+      render();
       reloadSnap().catch(function () {}).finally(function () {
+        window.PAGE_LOADING = "";
         refresh.classList.remove("spin");
+        render();
       });
+      return;
+    }
+    if (e.target.closest("[data-reload-home]")) {
+      loadHome();
+      return;
+    }
+    if (e.target.closest("[data-reload-desk]")) {
+      window.DESK_READY = false;
+      window.DESK_ERROR = "";
+      render();
+      ensureDesk().then(function () { render(); }).catch(function () { render(); });
       return;
     }
     var inbox = e.target.closest("#inboxBtn");
@@ -554,7 +569,20 @@ function bootAnalyst() {
       }, 0);
     }
     var rerun = e.target.closest("[data-rerun]");
-    if (rerun) { postJSON("/api/screen/refresh").then(function (snap) { applyLive(snap); syncMkt(); render(); }).catch(function () {}); return; }
+    if (rerun) {
+      window.PAGE_LOADING = "正在重新运行筛选。";
+      render();
+      postJSON("/api/screen/refresh").then(function (snap) {
+        applyLive(snap);
+        window.PAGE_LOADING = "";
+        syncMkt();
+        render();
+      }).catch(function () {
+        window.PAGE_LOADING = "";
+        render();
+      });
+      return;
+    }
     var exp = e.target.closest("[data-export]");
     if (exp) {
       var kind = exp.getAttribute("data-export");
@@ -578,8 +606,9 @@ function bootAnalyst() {
       var mode = adj.getAttribute("data-adj");
       var code = currentQuoteCode();
       window.ADJ = mode;
-      if (!code) { render(); return; }
-      ensureQuoteBars(code).then(function () { render(); }).catch(function () {});
+      render();
+      if (!code) return;
+      ensureQuoteBars(code).then(function () { render(); }).catch(function () { render(); });
       return;
     }
     var verBtn = e.target.closest("[data-v]");
@@ -698,18 +727,34 @@ function bootAnalyst() {
     if (page === "home" || !window.LIVE_ON || window.DESK_READY) return;
     ensureDesk().then(function () {
       if (cur === page) render();
-    }).catch(function () {});
+    }).catch(function () {
+      if (cur === page) render();
+    });
   };
-  fetch("/api/home?market=" + encodeURIComponent(mkt))
+  window.HOME_READY = false;
+  window.HOME_ERROR = "";
+  render();
+  loadHome();
+}
+
+function loadHome() {
+  window.HOME_READY = false;
+  window.HOME_ERROR = "";
+  render();
+  return fetch("/api/home?market=" + encodeURIComponent(mkt))
     .then(asJSON)
     .then(function (snap) {
       applyLive(snap);
+      window.HOME_READY = true;
+      window.HOME_ERROR = "";
       syncMkt();
       render();
       document.body.setAttribute("data-ready", "1");
     })
     .catch(function (err) {
       if (err && err.message === "auth") return;
+      window.HOME_READY = false;
+      window.HOME_ERROR = "今日筛选暂时没有取到。";
       syncMkt();
       render();
       document.body.setAttribute("data-ready", "1");
