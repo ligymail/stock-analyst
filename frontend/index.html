@@ -80,6 +80,12 @@ body{margin:0;font-family:var(--sans);font-size:13px;line-height:1.5;color:var(-
 .autherr{min-height:18px;margin-top:8px;color:var(--up);font-size:12px}
 
 /* ---------- layout ---------- */
+.loadpage{min-height:min(560px,calc(100vh - 120px));display:grid;place-items:center;text-align:center;padding:32px 16px}
+.loadpage .box{display:grid;justify-items:center;gap:8px}
+.loadspin{width:36px;height:36px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--primary);animation:spin .8s linear infinite}
+.loadpage .t{margin-top:6px;color:var(--ink);font-size:15px;font-weight:600}
+.loadpage .d{color:var(--muted);font-size:12.5px;max-width:280px}
+.loadpage .btn{margin-top:8px}
 .view{
   flex:1;min-height:0;overflow:auto;overflow-x:hidden;
   padding:14px 16px 20px;
@@ -627,8 +633,45 @@ document.getElementById('nav').addEventListener('click',function(e){
   render();
 });
 var view=document.getElementById('view');
+function loadingPage(title, detail){
+  return '<div class="loadpage" role="status" aria-live="polite"><div class="box">'+
+    '<div class="loadspin" aria-hidden="true"></div>'+
+    '<div class="t">'+title+'</div>'+
+    '<div class="d">'+detail+'</div></div></div>';
+}
+function pageStillLoading(){
+  if(!window.__booted) return false;
+  if(window.PAGE_LOADING) return true;
+  if(cur==='home') return !window.HOME_READY && !window.HOME_ERROR;
+  if(!window.DESK_READY && !window.DESK_ERROR) return true;
+  if(cur==='quote'){
+    var code='';
+    if(typeof quoteCodeNow==='function') code=quoteCodeNow();
+    else {
+      var list=typeof quoteUniverse==='function'?quoteUniverse():[];
+      var row=list[quoteStock]||list[0];
+      code=window.QUOTE_PIN||(row&&row.c)||'';
+    }
+    if(!code) return false;
+    var adj=window.ADJ||'qfq';
+    var cached=window.QUOTES&&window.QUOTES[code];
+    if(!(cached&&cached.adjust===adj&&Array.isArray(cached.bars))) return true;
+  }
+  return false;
+}
 function render(){
-  view.innerHTML=VIEW[cur]();
+  if(window.HOME_ERROR && cur==='home' && !window.HOME_READY){
+    view.innerHTML='<div class="loadpage"><div class="box"><div class="t">行情没有加载完</div><div class="d">'+escAttr(window.HOME_ERROR)+'</div><button class="btn pri" type="button" data-reload-home="1">重新加载</button></div></div>';
+  }else if(window.DESK_ERROR && cur!=='home' && !window.DESK_READY){
+    view.innerHTML='<div class="loadpage"><div class="box"><div class="t">页面数据没有加载完</div><div class="d">'+escAttr(window.DESK_ERROR)+'</div><button class="btn pri" type="button" data-reload-desk="1">重新加载</button></div></div>';
+  }else if(pageStillLoading()){
+    var detail=cur==='home'?'正在读取今日筛选和行情状态。':'正在读取这一页需要的行情、自选和持仓。';
+    if(cur==='quote'&&window.DESK_READY) detail='正在读取这只标的的日线。';
+    if(window.PAGE_LOADING) detail=window.PAGE_LOADING;
+    view.innerHTML=loadingPage('加载中', detail);
+  }else{
+    view.innerHTML=VIEW[cur]();
+  }
   var host=document.getElementById('watchPickHost');
   if(host) host.innerHTML=watchPickHTML();
   afterRender(cur);
