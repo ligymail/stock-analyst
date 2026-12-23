@@ -1688,7 +1688,7 @@ function viewNotify(){
 }
 
 /* ================= page: 我的投资 ================= */
-var PORTFOLIO={summary:{cash:0,market_value:0,cost:0,unrealized:0,realized:0,equity:0,pnl:0,position_n:0,fill_n:0},positions:[],fills:[],curve:{dates:[],equity:[],market_value:[],cash:[]},as_of:null};
+var PORTFOLIO={summary:{cash:0,market_value:0,cost:0,unrealized:0,realized:0,equity:0,pnl:0,day_pnl:0,day_pnl_pct:null,day_pnl_prev:null,position_n:0,fill_n:0},positions:[],fills:[],curve:{dates:[],equity:[],market_value:[],cash:[]},as_of:null};
 var portErr='';
 var portDlg=null;
 var portSearchTimer=null;
@@ -1765,8 +1765,18 @@ function viewPortfolio(){
   var fills=PORTFOLIO.fills||[];
   var today=(window.HEALTH&&HEALTH.A&&HEALTH.A.date)||'';
   var unit=portConverted()?'人民币':'待折算';
-  var stats='<div class="stats" style="grid-template-columns:repeat(3,1fr)">'+
+  var dayNote='还没有成交';
+  if(S.fill_n){
+    dayNote=S.day_pnl_prev?('较 '+S.day_pnl_prev):'首个交易日';
+    if(portConverted() && S.day_pnl_pct!=null){
+      var dayPct=Number(S.day_pnl_pct)*100;
+      dayNote+=' · '+(dayPct>0?'+':'')+dayPct.toFixed(2)+'%';
+    }
+  }
+  var dayValue=S.day_pnl==null?'<span class="num muted">—</span>':portPnl(S.day_pnl);
+  var stats='<div class="stats" style="grid-template-columns:repeat(4,1fr)">'+
     '<div class="stat"><div class="l">总权益</div><div class="v num">'+(portMoney(S.equity))+'</div><div class="s">现金 + 持仓市值 · '+unit+'</div></div>'+
+    '<div class="stat"><div class="l">今日盈亏</div><div class="v">'+dayValue+'</div><div class="s">'+dayNote+'</div></div>'+
     '<div class="stat"><div class="l">持仓市值</div><div class="v num">'+portMoney(S.market_value)+'</div><div class="s">成本 '+portMoney(S.cost)+' · '+unit+'</div></div>'+
     '<div class="stat"><div class="l">累计盈亏</div><div class="v">'+portPnl(S.pnl)+'</div><div class="s">浮动 '+portMoney(S.unrealized)+' · 已实现 '+portMoney(S.realized)+'</div></div>'+
     '</div>';

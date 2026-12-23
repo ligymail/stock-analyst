@@ -232,6 +232,66 @@ def _currency_code(market: str) -> str:
     return rule.currency if rule else "CNY"
 
 
+def _calendar(series_map: dict[str, Any], start: str, end: str) -> list[str]:
+    calendar: list[str] = []
+    for series in series_map.values():
+        calendar = [d for d in series.dates if start <= d <= end]
+        if calendar:
+            break
+    if not calendar:
+        cursor = date.fromisoformat(start)
+        last = date.fromisoformat(end)
+        while cursor <= last:
+            if cursor.weekday() < 5:
+                calendar.append(cursor.isoformat())
+            cursor += timedelta(days=1)
+    return calendar
+
+
+def day_change(
+    fills: list[dict],
+    *,
+    series_map: dict[str, Any],
+    equity_now: float,
+    as_of: str | None,
+    fx_of: FxRate | None = None,
+) -> dict:
+    """今日盈亏：当前权益减去上一交易日收盘权益。
+
+    上一交易日按当日收盘和当日汇率盯市，不用今天的手工现价。
+    现金从 0 起算，所以首个交易日的今日盈亏等于当日权益。
+    """
+    blank = {"day_pnl": 0.0, "day_pnl_pct": None, "day_pnl_prev": None, "day_pnl_date": as_of}
+    if not fills:
+        return blank
+    start = min(str(row["date"]) for row in fills)
+    end = as_of or max(str(row["date"]) for row in fills)
+    if end < start:
+        end = max(str(row["date"]) for row in fills)
+    calendar = _calendar(series_map, start, end)
+    if not calendar:
+        return blank
+    prev = calendar[-2] if len(calendar) >= 2 else None
+    prev_equity = 0.0
+    prev_mv = 0.0
+    if prev:
+        prior = equity_curve(fills, series_map=series_map, marks=None, end=prev, fx_of=fx_of)
+        if prior["equity"]:
+            prev_equity = float(prior["equity"][-1])
+        if prior["market_value"]:
+            prev_mv = float(prior["market_value"][-1])
+    pnl = round(float(equity_now) - prev_equity, 2)
+    # 权益是从 0 起算的累计盈亏，百分比改用昨日持仓市值，避免把一天的涨跌放大成权益涨跌幅
+    base = prev_mv if prev_mv > 1e-9 else prev_equity
+    pct = round(pnl / base, 6) if base > 1e-9 else None
+    return {
+        "day_pnl": pnl,
+        "day_pnl_pct": pct,
+        "day_pnl_prev": prev,
+        "day_pnl_date": calendar[-1],
+    }
+
+
 def equity_curve(
     fills: list[dict],
     *,
@@ -248,18 +308,7 @@ def equity_curve(
     start = ordered[0]["date"]
     end = end or ordered[-1]["date"]
     # 用样本里任意一只股票的日历更准；没有则按自然日跳周末
-    calendar: list[str] = []
-    for series in series_map.values():
-        calendar = [d for d in series.dates if start <= d <= end]
-        if calendar:
-            break
-    if not calendar:
-        cursor = date.fromisoformat(start)
-        last = date.fromisoformat(end)
-        while cursor <= last:
-            if cursor.weekday() < 5:
-                calendar.append(cursor.isoformat())
-            cursor += timedelta(days=1)
+    calendar = _calendar(series_map, start, end)
 
     lots: dict[str, list[_Lot]] = {}
     markets: dict[str, str] = {}
