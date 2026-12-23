@@ -362,6 +362,41 @@ class AnalystTest(unittest.TestCase):
         clone.restore_state(exported)
         self.assertEqual(len(clone.portfolio_fills), len(self.world.portfolio_fills))
 
+    def test_portfolio_day_pnl_uses_prior_close(self):
+        from backend import portfolio as portfolio_lib
+
+        class _Series:
+            def __init__(self, dates, closes):
+                self.dates = dates
+                self.raw_close = closes
+
+        series = {"510300": _Series(["2026-06-01", "2026-06-02", "2026-06-03"], [4.0, 4.2, 4.5])}
+        held = [
+            portfolio_lib.normalize_fill(
+                {"side": "buy", "code": "510300", "name": "沪深300ETF", "market": "F", "date": "2026-06-01", "price": 4.0, "qty": 1000, "fee": 0},
+                fill_id="d1",
+            )
+        ]
+        # 6-02 收盘权益 200，当前按 4.5 盯市，权益 500，今日盈亏 300
+        change = portfolio_lib.day_change(held, series_map=series, equity_now=500, as_of="2026-06-03")
+        self.assertEqual(change["day_pnl_prev"], "2026-06-02")
+        self.assertEqual(change["day_pnl_date"], "2026-06-03")
+        self.assertAlmostEqual(change["day_pnl"], 300)
+        self.assertAlmostEqual(change["day_pnl_pct"], round(300 / 4200, 6))
+
+        bought_today = held + [
+            portfolio_lib.normalize_fill(
+                {"side": "buy", "code": "510300", "name": "沪深300ETF", "market": "F", "date": "2026-06-03", "price": 4.4, "qty": 100, "fee": 0},
+                fill_id="d2",
+            )
+        ]
+        # 昨日 1000 股按 4.2，权益 200；今日再买 100 股并按 4.5 盯市，权益 510
+        added = portfolio_lib.day_change(bought_today, series_map=series, equity_now=510, as_of="2026-06-03")
+        self.assertAlmostEqual(added["day_pnl"], 310)
+
+        view = self.world.portfolio_view()
+        self.assertIn("day_pnl", view["summary"])
+
     def test_fx_parse_and_weekend_rate(self):
         from backend import fx as fx_lib
 

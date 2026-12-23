@@ -1506,6 +1506,21 @@ class World:
             )
         summary["converted"] = converted
         summary["base"] = "CNY" if converted else ""
+        try:
+            summary.update(
+                portfolio_lib.day_change(
+                    fills,
+                    series_map=self.series,
+                    equity_now=float(summary.get("equity") or 0.0),
+                    as_of=end,
+                    fx_of=fx_of if converted else None,
+                )
+            )
+        except ValueError:
+            summary["day_pnl"] = None
+            summary["day_pnl_pct"] = None
+            summary["day_pnl_prev"] = None
+            summary["day_pnl_date"] = end
         shown = []
         for row in sorted(fills, key=lambda item: (item["date"], item["id"]), reverse=True):
             item = dict(row)
